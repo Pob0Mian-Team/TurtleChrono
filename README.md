@@ -4,6 +4,8 @@ Karting telemetry log viewer for the [TurtleChrono](https://github.com/nicholasg
 
 ![Dark theme dashboard](docs/superpowers/specs/2026-04-21-turtlechrono-web-app-design.md)
 
+Before changing the dashboard, follow the [UI design language](docs/design-language.md) for layout, spacing, colors, typography, controls, and visual acceptance criteria.
+
 ## Features
 
 - **Binary log parser** — reads `.bin` files from the device SD card (TLV format with LogHeader, GPS, IMU, and GPS Quality records)
