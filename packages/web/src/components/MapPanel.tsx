@@ -1,30 +1,42 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import AMapLoader from '@amap/amap-jsapi-loader';
 import { useSessionStore } from '../store/session-store';
 import { useLogLoader } from '../hooks/useLogLoader';
 import { wgs84ToGcj02, gcj02ToWgs84 } from '../utils/coords';
 import styles from './MapPanel.module.css';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let AMap: any = null;
+interface MapInstance {
+  on(event: 'click', handle: (event: { lnglat: { getLat(): number; getLng(): number } }) => void): void;
+  add(overlay: object): void;
+  remove(overlay: object): void;
+  setFitView(overlays: object[], immediately: boolean): void;
+  destroy(): void;
+}
+
+interface PositionMarker {
+  setCenter(center: [number, number]): void;
+}
+
+// The loader does not ship declarations for the JS API it loads.
+interface MapSdk {
+  Map: new (container: HTMLElement, options: object) => MapInstance;
+  TileLayer: { Satellite: new () => object };
+  LngLat: new (lng: number, lat: number) => object;
+  Polyline: new (options: object) => object;
+  CircleMarker: new (options: object) => PositionMarker;
+}
 
 export function MapPanel() {
+  const [AMap, setAMap] = useState<MapSdk | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const mapRef = useRef<any>(null);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const polylineRef = useRef<any>(null);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const markerRef = useRef<any>(null);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const gateMarkersRef = useRef<any[]>([]);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const gateLineRef = useRef<any>(null);
-  const initDrawn = useRef(false);
+  const mapRef = useRef<MapInstance | null>(null);
+  const polylineRef = useRef<object | null>(null);
+  const markerRef = useRef<PositionMarker | null>(null);
+  const gateMarkersRef = useRef<PositionMarker[]>([]);
+  const fitted = useRef(false);
   const gateClickPoints = useRef<{ latitude: number; longitude: number }[]>([]);
 
   const [mapError, setMapError] = useState<string | null>(null);
-  const [mapReady, setMapReady] = useState(false);
 
   const session = useSessionStore((s) => s.session);
   const rawLog = useSessionStore((s) => s.rawLog);
@@ -41,11 +53,15 @@ export function MapPanel() {
       setMapError('VITE_AMAP_KEY is not set');
       return;
     }
+    const securityJsCode = import.meta.env.VITE_AMAP_SECRET;
+    if (securityJsCode) {
+      Object.assign(window, { _AMapSecurityConfig: { securityJsCode } });
+    }
     AMapLoader.load({
       key,
       version: '2.0',
-    }).then((amap: unknown) => {
-      AMap = amap;
+    }).then((amap: MapSdk) => {
+      setAMap(amap);
     }).catch((e: unknown) => {
       setMapError(e instanceof Error ? e.message : String(e));
     });
@@ -53,42 +69,16 @@ export function MapPanel() {
 
   // Initialize map when AMap is ready and container exists
   useEffect(() => {
-    if (mapError) return;
-    if (!AMap || !containerRef.current || mapRef.current) return;
+    if (mapError || !rawLog || !AMap || !containerRef.current) return;
 
     try {
-      mapRef.current = new AMap.Map(containerRef.current, {
+      const map = new AMap.Map(containerRef.current, {
         viewMode: '3D',
         layers: [new AMap.TileLayer.Satellite()],
       });
 
-      {
-        const state = useSessionStore.getState();
-        if (state.rawLog && state.rawLog.gpsLocation.length > 0) {
-          const path = state.rawLog.gpsLocation.map(
-            (p: { latitude: number; longitude: number }) => {
-              const [lat, lng] = wgs84ToGcj02(p.latitude, p.longitude);
-              return new AMap.LngLat(lng, lat);
-            },
-          );
-          polylineRef.current = new AMap.Polyline({
-            path,
-            strokeColor: '#fff',
-            strokeWeight: 2,
-            strokeOpacity: 0.7,
-            zIndex: 10,
-          });
-          mapRef.current.add(polylineRef.current);
-          mapRef.current.setFitView([polylineRef.current], true);
-          initDrawn.current = true;
-        }
-      }
-
-      mapRef.current.on('complete', () => {
-        setMapReady(true);
-      });
-
-      mapRef.current.on('click', (e: { lnglat: { getLat: () => number; getLng: () => number } }) => {
+      mapRef.current = map;
+      map.on('click', e => {
         if (!useSessionStore.getState().gateMode) return;
         const gcjLat = e.lnglat.getLat();
         const gcjLng = e.lnglat.getLng();
@@ -104,7 +94,7 @@ export function MapPanel() {
           strokeColor: '#fff',
           strokeWeight: 2,
         });
-        mapRef.current.add(gateMarker);
+        map.add(gateMarker);
         gateMarkersRef.current.push(gateMarker);
 
         if (gateClickPoints.current.length === 2) {
@@ -115,7 +105,7 @@ export function MapPanel() {
             new AMap.LngLat(gcjA_lng, gcjA_lat),
             new AMap.LngLat(gcjB_lng, gcjB_lat),
           ];
-          gateLineRef.current = [
+          const gateLines = [
             new AMap.Polyline({
               path: gatePath,
               strokeColor: '#000',
@@ -133,9 +123,9 @@ export function MapPanel() {
               zIndex: 21,
             }),
           ];
-          gateLineRef.current.forEach((l) => mapRef.current.add(l));
+          map.add(gateLines);
 
-          gateMarkersRef.current.forEach((m) => mapRef.current.remove(m));
+          gateMarkersRef.current.forEach(m => map.remove(m));
           gateMarkersRef.current = [];
 
           setGateMode(false);
@@ -149,73 +139,43 @@ export function MapPanel() {
     } catch (e: unknown) {
       setMapError(e instanceof Error ? e.message : String(e));
     }
-  }, [AMap, mapError, setGateMode, setGateAndProcess]);
+    return () => {
+      mapRef.current?.destroy();
+      mapRef.current = null;
+      polylineRef.current = null;
+      markerRef.current = null;
+      gateMarkersRef.current = [];
+      gateClickPoints.current = [];
+      fitted.current = false;
+    };
+  }, [AMap, rawLog, mapError, setGateMode, setGateAndProcess]);
 
-  // Draw raw GPS trace before session is processed
+  // The SDK can finish loading before or after the user selects a lap.
   useEffect(() => {
-    if (!mapRef.current || !AMap || !rawLog) return;
+    const map = mapRef.current;
+    if (!map || !AMap || !rawLog) return;
+    if (polylineRef.current) map.remove(polylineRef.current);
+    const lap = session?.laps[currentLapIndex];
+    const points = lap?.points ?? (session?.points.length ? session.points : rawLog.gpsLocation);
+    if (!points.length) return;
 
-    if (initDrawn.current) {
-      initDrawn.current = false;
-      return;
-    }
-
-    if (session) {
-      if (polylineRef.current) {
-        mapRef.current.remove(polylineRef.current);
-        polylineRef.current = null;
-      }
-      return;
-    }
-
-    if (polylineRef.current) {
-      mapRef.current.remove(polylineRef.current);
-    }
-
-    const path = rawLog.gpsLocation.map(
-      (p: { latitude: number; longitude: number }) => {
-        const [lat, lng] = wgs84ToGcj02(p.latitude, p.longitude);
-        return new AMap.LngLat(lng, lat);
-      },
-    );
-
-    if (path.length > 0) {
-      polylineRef.current = new AMap.Polyline({
-        path,
-        strokeColor: '#fff',
-        strokeWeight: 2,
-        strokeOpacity: 0.7,
-        zIndex: 10,
-      });
-      mapRef.current.add(polylineRef.current);
-      mapRef.current.setFitView([polylineRef.current], true);
-    }
-  }, [rawLog, session, mapReady]);
-
-  // Draw track polyline colored by delta
-  useEffect(() => {
-    if (!mapRef.current || !AMap || !session) return;
-
-    if (polylineRef.current) {
-      mapRef.current.remove(polylineRef.current);
-    }
-
-    const lap = session.laps[currentLapIndex];
-    if (!lap) return;
-
-    const path = lap.points.map(
-      (p) => { const [lat, lng] = wgs84ToGcj02(p.latitude, p.longitude); return new AMap.LngLat(lng, lat); },
-    );
-
+    const path = points.map(p => {
+      const [lat, lng] = wgs84ToGcj02(p.latitude, p.longitude);
+      return new AMap.LngLat(lng, lat);
+    });
     polylineRef.current = new AMap.Polyline({
       path,
-      strokeColor: '#4ecca3',
-      strokeWeight: 3,
-      strokeOpacity: 0.9,
+      strokeColor: lap ? '#4ecca3' : '#fff',
+      strokeWeight: lap ? 3 : 2,
+      strokeOpacity: lap ? 0.9 : 0.7,
       zIndex: 10,
     });
-    mapRef.current.add(polylineRef.current);
-  }, [session, currentLapIndex]);
+    map.add(polylineRef.current);
+    if (!fitted.current) {
+      map.setFitView([polylineRef.current], true);
+      fitted.current = true;
+    }
+  }, [AMap, rawLog, session, currentLapIndex]);
 
   // Moving position marker during playback
   useEffect(() => {
@@ -247,35 +207,7 @@ export function MapPanel() {
 
     const [gcjLat, gcjLng] = wgs84ToGcj02(closest.latitude, closest.longitude);
     markerRef.current.setCenter([gcjLng, gcjLat]);
-  }, [session, currentLapIndex, playback.currentTime]);
-
-  // Draw unsplit trace when no laps
-  useEffect(() => {
-    if (!mapRef.current || !AMap || !session) return;
-    if (session.laps.length > 0) return;
-
-    if (polylineRef.current) {
-      mapRef.current.remove(polylineRef.current);
-    }
-
-    const source = session.points.length > 0 ? session.points : rawLog?.gpsLocation;
-    if (!source || source.length === 0) return;
-
-    const path = source.map(
-      (p) => { const [lat, lng] = wgs84ToGcj02(p.latitude, p.longitude); return new AMap.LngLat(lng, lat); },
-    );
-
-    if (path.length > 0) {
-      polylineRef.current = new AMap.Polyline({
-        path,
-        strokeColor: '#fff',
-        strokeWeight: 2,
-        strokeOpacity: 0.7,
-        zIndex: 10,
-      });
-      mapRef.current.add(polylineRef.current);
-    }
-  }, [session, session?.laps.length, rawLog]);
+  }, [AMap, session, currentLapIndex, playback.currentTime]);
 
   if (mapError) {
     return (
@@ -302,7 +234,7 @@ export function MapPanel() {
       )}
       <div
         ref={containerRef}
-        className={`${styles.map} ${mapReady ? styles.mapReady : ''}`}
+        className={styles.map}
         style={{ cursor: gateMode ? 'crosshair' : 'default' }}
       />
     </div>
