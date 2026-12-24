@@ -78,4 +78,29 @@
   cursor: ew-resize;
 }
 .steps { display: flex; gap: 6px; }
-.steps button { flex: 1; }
+.steps button { flex: 1; padding-inline: 4px; }
+.controls .lock {
+  color: #091e2e;
+  background: #55dcca;
+  border-color: transparent;
+  font-weight: 600;
+}
+.controls .lock:enabled:hover { background: #81ebdc; }
+
+.panel:has(.unlock) { background: transparent; }
+.frame:only-child { margin-inline: auto; }
+.unlock {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid #ffffff40;
+  border-radius: 6px;
+  background: #091e2ebb;
+  color: white;
+  cursor: pointer;
+}
+.unlock:hover, .unlock:focus-visible { background: #0f3460; color: #55dcca; }

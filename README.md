@@ -36,6 +36,8 @@ After selecting a gate or **Treat as Single Lap**, choose **Load POV video** (MP
 
 The player aligns the movie creation time with GPS UTC. Missing timestamps fall back to the first session point. Use the bottom playback bar to find an event in the log, then drag the **POV slider** to match the video. This pauses playback and keeps the log fixed. Use **−1 frame** and **+1 frame** for fine adjustments when the file contains frame timing. Resume to play both together. Switching laps preserves the correction; **Reset to UTC** restores automatic alignment.
 
+Choose **Lock alignment** to hide the alignment controls without interrupting playback. Click the lock in the top-right corner of the video to adjust again. The lock and correction stay in place when switching laps and clear when you replace the recording.
+
 ## Scripts
 
 | Command | Description |

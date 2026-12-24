@@ -35,6 +35,7 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
   const [duration, setDuration] = useState(0);
   const [error, setError] = useState(false);
   const [adjust, setAdjust] = useState(0);
+  const [locked, setLocked] = useState(false);
   const header = useSessionStore(s => s.rawLog?.header ?? null);
   const points = session.points;
   const lap = session.laps[useSessionStore(s => s.currentLapIndex)];
@@ -62,7 +63,7 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
   const outside = position < 0 || position >= duration;
   const overlap = offset < duration && offset + lap.durationMs > 0;
   const last = frames ? frames.length - 1 : 0;
-  const frame = frames ? frameAt(frames, position) : 0;
+  const frame = frames && !locked ? frameAt(frames, position) : 0;
   const end = frames ? frames[last] : Math.max(0, duration - 1);
   const cursor = Math.max(0, Math.min(end, position));
 
@@ -106,8 +107,17 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
           !ready ? <span>Reading video…</span> : outside && <span>
             {!overlap ? 'No overlap with this lap' : position < 0 ? 'Before video start' : 'After video end'}
           </span>}
+        {locked && ready && (
+          <button className={styles.unlock} onClick={() => setLocked(false)}
+            aria-label="Unlock POV alignment" title="Unlock POV alignment">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <rect x="5" y="10" width="14" height="11" rx="2" />
+              <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" />
+            </svg>
+          </button>
+        )}
       </div>
-      <div className={styles.controls}>
+      {(!locked || !ready) && <div className={styles.controls}>
         <strong title={file.name}>POV · {file.name}</strong>
         {ready && <>
           <div className={styles.status}>
@@ -129,11 +139,14 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
             <button disabled={frame === 0 && position < duration} onClick={() => step(-1)}>−1 frame</button>
             <button disabled={frame === last && position >= 0} onClick={() => step(1)}>+1 frame</button>
           </div> : <span>Frame timing unavailable · drag to align</span>}
-          <button onClick={() => setAdjust(0)}>{auto === null ? 'Reset alignment' : 'Reset to UTC'}</button>
           {overlap && offset < 0 && <button onClick={() => setPlayback({ currentTime: -offset, isPlaying: false })}>Jump to video start</button>}
+          <button className={styles.lock} onClick={() => setLocked(true)}>Lock alignment</button>
         </>}
-        <button onClick={close}>Remove POV</button>
-      </div>
+        <div className={styles.steps}>
+          {ready && <button onClick={() => setAdjust(0)}>{auto === null ? 'Reset' : 'Reset to UTC'}</button>}
+          <button onClick={close}>Remove POV</button>
+        </div>
+      </div>}
     </>
   );
 }
