@@ -58,6 +58,7 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
   const auto = useMemo(() => videoOffset(header, first, utc ?? null), [header, first, utc]);
   const base = (auto ?? 0) + lap.startTimeMs - first;
   const offset = base + adjust;
+  const correctionMs = Math.round(adjust);
   const position = (base + currentTime) + adjust;
   const ready = duration > 0 && utc !== undefined && !error;
   const outside = position < 0 || position >= duration;
@@ -118,33 +119,42 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
         )}
       </div>
       {(!locked || !ready) && <div className={styles.controls}>
-        <strong title={file.name}>POV · {file.name}</strong>
-        {ready && <>
-          <div className={styles.status}>
+        <div className={styles.group}>
+          <strong title={file.name}>POV · {file.name}</strong>
+          {ready && <div className={styles.status}>
             <span>{auto === null ? 'Manual' : 'GPS UTC'}</span>
-            <output>{adjust > 0 ? '+' : ''}{(adjust / 1000).toFixed(3)} s</output>
-          </div>
-          <label className={styles.timeline}>
-            Drag to align POV with paused log
-            <input type="range" min={0} max={end} step="any" value={cursor}
-              aria-label="Align POV" aria-valuetext={clock(cursor)}
-              onPointerDown={() => setPlayback({ isPlaying: false })}
-              onChange={e => align(e.target.valueAsNumber)} />
-          </label>
-          <div className={styles.status}>
-            <output>{clock(Math.max(0, Math.min(duration, position)))}</output>
-            <span>{clock(duration)}</span>
+            <output>
+              {correctionMs > 0 ? '+' : correctionMs < 0 ? '−' : ''}
+              {(Math.abs(correctionMs) / 1000).toFixed(3)} s
+            </output>
+          </div>}
+        </div>
+        {ready && <div className={styles.group}>
+          <div className={styles.timeline}>
+            <label>
+              Drag to align POV with paused log
+              <input type="range" min={0} max={end} step="any" value={cursor}
+                aria-label="Align POV" aria-valuetext={clock(cursor)}
+                onPointerDown={() => setPlayback({ isPlaying: false })}
+                onChange={e => align(e.target.valueAsNumber)} />
+            </label>
+            <div className={styles.status}>
+              <output>{clock(Math.max(0, Math.min(duration, position)))}</output>
+              <span>{clock(duration)}</span>
+            </div>
           </div>
           {frames ? <div className={styles.steps}>
             <button disabled={frame === 0 && position < duration} onClick={() => step(-1)}>−1 frame</button>
             <button disabled={frame === last && position >= 0} onClick={() => step(1)}>+1 frame</button>
           </div> : <span>Frame timing unavailable · drag to align</span>}
           {overlap && offset < 0 && <button onClick={() => setPlayback({ currentTime: -offset, isPlaying: false })}>Jump to video start</button>}
-          <button className={styles.lock} onClick={() => setLocked(true)}>Lock alignment</button>
-        </>}
-        <div className={styles.steps}>
-          {ready && <button onClick={() => setAdjust(0)}>{auto === null ? 'Reset' : 'Reset to UTC'}</button>}
-          <button onClick={close}>Remove POV</button>
+        </div>}
+        <div className={`${styles.group} ${styles.actions}`}>
+          {ready && <button className={styles.lock} onClick={() => setLocked(true)}>Lock alignment</button>}
+          <div className={styles.steps}>
+            {ready && <button onClick={() => setAdjust(0)}>{auto === null ? 'Reset' : 'Reset to UTC'}</button>}
+            <button onClick={close}>Remove POV</button>
+          </div>
         </div>
       </div>}
     </>

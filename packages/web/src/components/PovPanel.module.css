@@ -17,7 +17,7 @@
 
 .load { position: relative; flex: 1; text-align: center; padding: 9px; }
 .load input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
-.load:focus-within, .load:hover, .controls button:enabled:hover { background: #235081; }
+.load:focus-within, .load:hover, .controls button:enabled:hover { background: #1a4a8a; }
 .controls button:disabled { opacity: 0.45; cursor: default; }
 .frame {
   position: relative;
@@ -44,48 +44,63 @@
 .controls {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px 14px;
-  flex: 1 0 220px;
+  gap: 12px;
+  padding: 12px;
+  flex: 1 0 252px;
   min-width: 0;
-  justify-content: space-between;
-  max-height: calc(40vh - 24px);
+  max-height: 40vh;
   overflow-y: auto;
+  color: #e0e0e0;
+  line-height: 20px;
 }
+.group {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 8px;
+}
+.actions { margin-top: auto; }
 .controls strong {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex-shrink: 0;
-  padding-bottom: 8px;
-  border-bottom: 1px solid #315883;
+  font-weight: 600;
 }
-.controls span { color: #afc4de; font-size: 12px; }
+.controls span, .timeline label { color: #afc4de; font-size: 12px; line-height: 16px; }
 .status {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   font-variant-numeric: tabular-nums;
 }
-.status output { color: #66e3dc; font-weight: 600; }
-.controls button { min-height: 30px; }
-.timeline { color: #afc4de; font-size: 12px; }
+.status output { color: #4ecca3; font-weight: 600; }
+.controls button {
+  height: 32px;
+  padding: 5px 12px;
+  color: inherit;
+  font: inherit;
+}
+.controls :focus-visible { outline: 2px solid #4ecca3; outline-offset: 2px; }
+.timeline, .timeline label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 .timeline input {
-  display: block;
   width: 100%;
-  margin: 6px 0 0;
-  accent-color: #55dcca;
+  height: 24px;
+  accent-color: #4ecca3;
   cursor: ew-resize;
 }
-.steps { display: flex; gap: 6px; }
-.steps button { flex: 1; padding-inline: 4px; }
+.steps { display: flex; gap: 8px; }
+.steps button { flex: 1; }
 .controls .lock {
-  color: #091e2e;
-  background: #55dcca;
+  color: #1a1a2e;
+  background: #4ecca3;
   border-color: transparent;
   font-weight: 600;
 }
-.controls .lock:enabled:hover { background: #81ebdc; }
+.controls .lock:enabled:hover { background: #4ecca3; filter: brightness(1.1); }
 
 .panel:has(.unlock) { background: transparent; }
 .frame:only-child { margin-inline: auto; }
