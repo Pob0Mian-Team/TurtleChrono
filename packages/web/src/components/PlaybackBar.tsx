@@ -22,9 +22,12 @@ export function PlaybackBar() {
     <div className={styles.bar}>
       <button
         className={styles.playBtn}
+        aria-label={playback.isPlaying ? 'Pause' : 'Play'}
         onClick={playback.isPlaying ? pause : play}
       >
-        {playback.isPlaying ? '⏸' : '▶'}
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d={playback.isPlaying ? 'M3 2h4v12H3zM9 2h4v12H9z' : 'M3 1l12 7-12 7z'} />
+        </svg>
       </button>
       <input
         className={styles.scrubber}

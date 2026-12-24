@@ -11,9 +11,12 @@
   background: none;
   border: none;
   color: #e0e0e0;
-  font-size: 20px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
   cursor: pointer;
-  padding: 4px 8px;
 }
 
 .scrubber {
