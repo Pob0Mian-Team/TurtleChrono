@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { frameAt, readMovie, videoOffset } from '../src/utils/pov';
+import { frameAt, readMovie, videoOffset, webkitVideoSource } from '../src/utils/pov';
 
 const utc = Date.UTC(2026, 11, 23, 7, 58, 56);
 const header = {
@@ -54,6 +54,19 @@ it('steps in presentation order for reordered video', async () => {
   const ctts = box('ctts', words(0, 3, 1, 900, 1, 2100, 1, 0));
   expect((await readMovie(movie(stts, ctts))).frames).toEqual(new Float64Array([0, 30, 70]));
   expect((await readMovie(movie(stts, box('ctts', words(0, 1, 4, 0))))).frames).toBeNull();
+});
+
+it('halves WebKit media time without moving samples or changing capture UTC', async () => {
+  const data = box('mdat', words(123, 456));
+  const header = box('mvhd', words(0, (utc - Date.UTC(1904, 0, 1)) / 1000, 0, 1000, 3000));
+  const tracks = movie(box('stts', words(0, 1, 3, 1001))).slice(8);
+  const original = new Blob([data, box('moov', header, tracks)]);
+  const source = await webkitVideoSource(original);
+  expect(source?.size).toBe(original.size);
+  expect(await source!.slice(0, data.size).arrayBuffer()).toEqual(await data.arrayBuffer());
+  expect(new DataView(await source!.arrayBuffer()).getUint32(data.size + 8 + 8 + 12)).toBe(2000);
+  expect(await readMovie(source!)).toEqual({ utc, frames: new Float64Array([0, 1001 / 60, 2002 / 60]) });
+  expect(await webkitVideoSource(box('moov', header, tracks, box('mvex')))).toBeNull();
 });
 
 it('uses the sync tick, not the recording start, in either time order', () => {

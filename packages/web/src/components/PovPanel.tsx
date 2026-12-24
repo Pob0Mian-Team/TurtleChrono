@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ProcessedSession } from '@turtlechrono/core';
 import { useSessionStore } from '../store/session-store';
-import { frameAt, readMovie, videoOffset, type MovieTiming } from '../utils/pov';
+import { frameAt, readMovie, videoOffset, webkitVideoSource, type MovieTiming } from '../utils/pov';
 import styles from './PovPanel.module.css';
 
 export function PovPanel() {
@@ -34,6 +34,7 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
   const [movie, setMovie] = useState<MovieTiming>();
   const { utc, frames } = movie ?? {};
   const [duration, setDuration] = useState(0);
+  const [scale, setScale] = useState(1);
   const [error, setError] = useState(false);
   const [adjust, setAdjust] = useState(0);
   const [locked, setLocked] = useState(false);
@@ -45,13 +46,23 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
 
   useEffect(() => {
     const video = ref.current!;
-    const url = URL.createObjectURL(file);
-    video.src = url;
+    let disposed = false;
+    let url: string | undefined;
+    async function load() {
+      const source = navigator.vendor === 'Apple Computer, Inc.'
+        ? await webkitVideoSource(file).catch(() => null) : null;
+      if (disposed) return;
+      setScale(source ? 2 : 1);
+      url = URL.createObjectURL(source ?? file);
+      video.src = url;
+    }
+    load();
     readMovie(file).then(setMovie, () => setMovie({ utc: null, frames: null }));
     return () => {
+      disposed = true;
       video.pause();
       video.removeAttribute('src');
-      URL.revokeObjectURL(url);
+      if (url) URL.revokeObjectURL(url);
     };
   }, [file]);
 
@@ -91,7 +102,9 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
     if (!play && !video.paused) video.pause();
     const clock = sync.current;
     const now = performance.now();
-    const target = Math.max(0, Math.min(duration, position));
+    // The UI, UTC alignment and frame table always use original media time.
+    const target = Math.max(0, Math.min(duration, position)) / scale;
+    const rate = speed / scale;
     const drift = Math.abs(video.currentTime * 1000 - target);
 
     // A scrub changes the target independently of elapsed playback time.
@@ -99,14 +112,14 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
     const jump = Math.abs(target - expected) > 120;
     clock.target = target;
     clock.time = now;
-    if (video.playbackRate !== speed) video.playbackRate = speed;
+    if (video.playbackRate !== rate) video.playbackRate = rate;
 
     // Compare in wall-clock milliseconds. A single late frame or an unfinished
     // seek must not repeatedly flush the decoder at high playback rates.
     if (!play || video.paused || jump) {
       clock.driftSince = 0;
       if (drift > 0.1) video.currentTime = target / 1000;
-    } else if (video.seeking || drift / speed <= 120) {
+    } else if (video.seeking || drift / rate <= 120) {
       clock.driftSince = 0;
     } else if (!clock.driftSince) {
       clock.driftSince = now;
@@ -117,13 +130,13 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
     if (play && video.paused) {
       video.play().catch(e => { if (e.name !== 'AbortError') setError(true); });
     }
-  }, [ready, isPlaying, speed, position, outside, duration]);
+  }, [ready, isPlaying, speed, position, outside, duration, scale]);
 
   return (
     <>
       <div className={styles.frame}>
         <video ref={ref} muted playsInline onError={() => setError(true)}
-          onLoadedMetadata={e => setDuration(e.currentTarget.duration * 1000)} />
+          onLoadedMetadata={e => setDuration(e.currentTarget.duration * 1000 * scale)} />
         {error ? <span>Cannot play POV. Try Safari for HEVC or use H.264 MP4.</span> :
           !ready ? <span>Reading video…</span> : outside && <span>
             {!overlap ? 'No overlap with this lap' : position < 0 ? 'Before video start' : 'After video end'}

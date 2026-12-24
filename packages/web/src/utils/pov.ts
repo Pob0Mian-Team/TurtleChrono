@@ -14,7 +14,7 @@ async function* boxes(parent: Blob) {
     else if (!size) size = parent.size - pos;
     if (size < header || size > parent.size - pos) return;
     const type = String.fromCharCode(...new Uint8Array(view.buffer, 4, 4));
-    yield { type, data: parent.slice(pos + header, pos + size) };
+    yield { type, start: pos, payload: pos + header, data: parent.slice(pos + header, pos + size) };
     pos += size;
   }
 }
@@ -23,6 +23,63 @@ async function child(parent: Blob, name: string) {
   for await (const box of boxes(parent)) {
     if (box.type === name) return box.data;
   }
+}
+
+// AVFoundation can switch to keyframes only above 2x. Give WebKit a half-length
+// video clock so even 4x stays within that limit. All offsets and sample bytes
+// stay intact: only replace fixed-width fields in a local, video-only Blob.
+export async function webkitVideoSource(file: Blob) {
+  const parts: BlobPart[] = [];
+  let cursor = 0;
+  let movieClock = false;
+  let videoClock = false;
+
+  function replace(offset: number, value: number) {
+    const word = new DataView(new ArrayBuffer(4));
+    word.setUint32(0, value);
+    parts.push(file.slice(cursor, offset), word.buffer);
+    cursor = offset + 4;
+  }
+
+  async function doubleScale(header: Blob, offset: number) {
+    const data = new DataView(await header.slice(0, 24).arrayBuffer());
+    if (data.byteLength < 16 || data.getUint8(0) > 1) return false;
+    const field = data.getUint8(0) === 1 ? 20 : 12;
+    if (field + 4 > data.byteLength) return false;
+    const scale = data.getUint32(field);
+    if (!scale || scale > 0x7fffffff) return false;
+    replace(offset + field, scale * 2);
+    return true;
+  }
+
+  for await (const movie of boxes(file)) {
+    if (movie.type !== 'moov') continue;
+    for await (const box of boxes(movie.data)) {
+      const offset = movie.payload + box.payload;
+      if (box.type === 'mvex') return null;
+      if (box.type === 'mvhd') movieClock = await doubleScale(box.data, offset);
+      if (box.type !== 'trak') continue;
+      for await (const media of boxes(box.data)) {
+        if (media.type !== 'mdia') continue;
+        const handler = await child(media.data, 'hdlr');
+        if (await handler?.slice(8, 12).text() !== 'vide') {
+          replace(movie.payload + box.start + 4, 0x66726565); // free
+          break;
+        }
+        for await (const header of boxes(media.data)) {
+          if (header.type !== 'mdhd') continue;
+          if (!await doubleScale(header.data, offset + media.payload + header.payload)) return null;
+          videoClock = true;
+          break;
+        }
+        break;
+      }
+    }
+    break;
+  }
+  if (!movieClock || !videoClock) return null;
+  parts.push(file.slice(cursor));
+  return new Blob(parts, { type: file.type || 'video/mp4' });
 }
 
 async function movieUtc(movie: Blob) {
