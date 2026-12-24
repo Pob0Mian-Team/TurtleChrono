@@ -44,6 +44,7 @@
 }
 
 .chartColumn {
+  min-width: 0;
   grid-column: 3;
   grid-row: 1;
   min-height: 0;

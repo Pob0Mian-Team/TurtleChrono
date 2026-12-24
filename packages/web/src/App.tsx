@@ -5,6 +5,7 @@ import { GForcePanel } from './components/GForcePanel';
 import { ChartContainer } from './components/ChartContainer';
 import { PlaybackBar } from './components/PlaybackBar';
 import { LapInfoPanel } from './components/LapInfoPanel';
+import { PovPanel } from './components/PovPanel';
 import styles from './App.module.css';
 
 export default function App() {
@@ -25,6 +26,7 @@ export default function App() {
         </div>
       </div>
       <div className={styles.chartColumn}>
+        <PovPanel />
         <ChartContainer />
       </div>
       <div className={styles.playbackBar}>
