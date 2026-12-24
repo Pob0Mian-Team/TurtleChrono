@@ -30,6 +30,7 @@ function clock(ms: number) {
 
 function Player({ session, file, close }: { session: ProcessedSession; file: File; close: () => void }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const sync = useRef({ target: 0, time: 0, driftSince: 0 });
   const [movie, setMovie] = useState<MovieTiming>();
   const { utc, frames } = movie ?? {};
   const [duration, setDuration] = useState(0);
@@ -87,12 +88,31 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
     if (!ready) return;
     const video = ref.current!;
     const play = isPlaying && !outside;
-    if (!play) video.pause();
-    video.playbackRate = speed;
-    const target = Math.max(0, Math.min(duration, position)) / 1000;
-    // Let the decoder run between seeks; lock to the exact playhead when paused.
-    if (Math.abs(video.currentTime - target) > (play && !video.paused ? 0.12 : 0.0001)) {
-      video.currentTime = target;
+    if (!play && !video.paused) video.pause();
+    const clock = sync.current;
+    const now = performance.now();
+    const target = Math.max(0, Math.min(duration, position));
+    const drift = Math.abs(video.currentTime * 1000 - target);
+
+    // A scrub changes the target independently of elapsed playback time.
+    const expected = clock.target + (now - clock.time) * video.playbackRate;
+    const jump = Math.abs(target - expected) > 120;
+    clock.target = target;
+    clock.time = now;
+    if (video.playbackRate !== speed) video.playbackRate = speed;
+
+    // Compare in wall-clock milliseconds. A single late frame or an unfinished
+    // seek must not repeatedly flush the decoder at high playback rates.
+    if (!play || video.paused || jump) {
+      clock.driftSince = 0;
+      if (drift > 0.1) video.currentTime = target / 1000;
+    } else if (video.seeking || drift / speed <= 120) {
+      clock.driftSince = 0;
+    } else if (!clock.driftSince) {
+      clock.driftSince = now;
+    } else if (now - clock.driftSince >= 250) {
+      video.currentTime = target / 1000;
+      clock.driftSince = 0;
     }
     if (play && video.paused) {
       video.play().catch(e => { if (e.name !== 'AbortError') setError(true); });
