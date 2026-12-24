@@ -34,7 +34,7 @@ Open `http://localhost:5173` in your browser. Load a `.bin` log file, set a star
 
 After selecting a gate or **Treat as Single Lap**, choose **Load POV video** (MP4/MOV/M4V). Playback follows the selected lap, scrubber and speed. For HEVC use a browser with HEVC support, such as Safari.
 
-The player treats the movie header creation time as the recording start and compares it to GPS UTC. Missing timestamps fall back to the first session point. If the clocks disagree, pause and use **Set video start here**, or **Match log & video ends** if both recordings stopped together. Positive correction shows a later video frame. **Reset** clears the correction; switching laps preserves it.
+The player aligns the movie creation time with GPS UTC. Missing timestamps fall back to the first session point. Use the bottom playback bar to find an event in the log, then drag the **POV slider** to match the video. This pauses playback and keeps the log fixed. Use **−1 frame** and **+1 frame** for fine adjustments when the file contains frame timing. Resume to play both together. Switching laps preserves the correction; **Reset to UTC** restores automatic alignment.
 
 ## Scripts
 

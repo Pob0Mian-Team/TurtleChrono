@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ProcessedSession } from '@turtlechrono/core';
 import { useSessionStore } from '../store/session-store';
-import { readVideoUtc, videoOffset } from '../utils/pov';
+import { frameAt, readMovie, videoOffset, type MovieTiming } from '../utils/pov';
 import styles from './PovPanel.module.css';
 
 export function PovPanel() {
@@ -22,14 +22,19 @@ function VideoPicker({ session }: { session: ProcessedSession }) {
   );
 }
 
+function clock(ms: number) {
+  const rounded = Math.round(ms);
+  const seconds = ((rounded % 60000) / 1000).toFixed(3).padStart(6, '0');
+  return `${Math.floor(rounded / 60000)}:${seconds}`;
+}
+
 function Player({ session, file, close }: { session: ProcessedSession; file: File; close: () => void }) {
   const ref = useRef<HTMLVideoElement>(null);
-  const [utc, setUtc] = useState<number | null>();
+  const [movie, setMovie] = useState<MovieTiming>();
+  const { utc, frames } = movie ?? {};
   const [duration, setDuration] = useState(0);
   const [error, setError] = useState(false);
-  const [correction, setCorrection] = useState('0');
-  const adjust = Number(correction);
-  const setAdjust = (value: number) => setCorrection(String(value));
+  const [adjust, setAdjust] = useState(0);
   const header = useSessionStore(s => s.rawLog?.header ?? null);
   const points = session.points;
   const lap = session.laps[useSessionStore(s => s.currentLapIndex)];
@@ -40,7 +45,7 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
     const video = ref.current!;
     const url = URL.createObjectURL(file);
     video.src = url;
-    readVideoUtc(file).then(setUtc, () => setUtc(null));
+    readMovie(file).then(setMovie, () => setMovie({ utc: null, frames: null }));
     return () => {
       video.pause();
       video.removeAttribute('src');
@@ -52,10 +57,29 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
   const auto = useMemo(() => videoOffset(header, first, utc ?? null), [header, first, utc]);
   const base = (auto ?? 0) + lap.startTimeMs - first;
   const offset = base + adjust;
-  const position = offset + currentTime;
+  const position = (base + currentTime) + adjust;
   const ready = duration > 0 && utc !== undefined && !error;
   const outside = position < 0 || position >= duration;
   const overlap = offset < duration && offset + lap.durationMs > 0;
+  const last = frames ? frames.length - 1 : 0;
+  const frame = frames ? frameAt(frames, position) : 0;
+  const end = frames ? frames[last] : Math.max(0, duration - 1);
+  const cursor = Math.max(0, Math.min(end, position));
+
+  function align(target: number) {
+    setPlayback({ isPlaying: false });
+    setAdjust(target - (base + currentTime));
+  }
+
+  function step(direction: -1 | 1) {
+    if (!frames) return;
+    if (outside) return align(position < 0 ? 0 : end);
+    const next = frame + direction;
+    // Keep the sub-frame phase so stepping back undoes a step forward.
+    const phase = position - frames[frame];
+    const limit = (frames[next + 1] ?? duration) - 0.001;
+    align(Math.min(frames[next] + phase, limit));
+  }
 
   useEffect(() => {
     if (!ready) return;
@@ -77,7 +101,7 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
     <>
       <div className={styles.frame}>
         <video ref={ref} muted playsInline onError={() => setError(true)}
-          onLoadedMetadata={e => setDuration(Math.round(e.currentTarget.duration * 1000))} />
+          onLoadedMetadata={e => setDuration(e.currentTarget.duration * 1000)} />
         {error ? <span>Cannot play POV. Try Safari for HEVC or use H.264 MP4.</span> :
           !ready ? <span>Reading video…</span> : outside && <span>
             {!overlap ? 'No overlap with this lap' : position < 0 ? 'Before video start' : 'After video end'}
@@ -86,20 +110,26 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
       <div className={styles.controls}>
         <strong title={file.name}>POV · {file.name}</strong>
         {ready && <>
-          <span>{auto === null ? 'No UTC · manual alignment' : `UTC · ${auto} ms at log start`}</span>
-          <label>Correction (ms)
-            <input type="number" step="1" value={correction} onChange={e => {
-              if (!e.target.value || Number.isSafeInteger(e.target.valueAsNumber)) setCorrection(e.target.value);
-            }} onBlur={() => setAdjust(adjust)} />
-          </label>
-          <span>Positive shows a later frame</span>
-          <div>
-            <button onClick={() => setAdjust(adjust - 10)}>−10 ms</button>
-            <button onClick={() => setAdjust(adjust + 10)}>+10 ms</button>
-            <button onClick={() => setAdjust(0)}>Reset</button>
+          <div className={styles.status}>
+            <span>{auto === null ? 'Manual' : 'GPS UTC'}</span>
+            <output>{adjust > 0 ? '+' : ''}{(adjust / 1000).toFixed(3)} s</output>
           </div>
-          <button onClick={() => setAdjust(Math.round(-base - currentTime))}>Set video start here</button>
-          <button onClick={() => setAdjust(duration - (points[points.length - 1].timestampMs - first) - (auto ?? 0))}>Match log & video ends</button>
+          <label className={styles.timeline}>
+            Drag to align POV with paused log
+            <input type="range" min={0} max={end} step="any" value={cursor}
+              aria-label="Align POV" aria-valuetext={clock(cursor)}
+              onPointerDown={() => setPlayback({ isPlaying: false })}
+              onChange={e => align(e.target.valueAsNumber)} />
+          </label>
+          <div className={styles.status}>
+            <output>{clock(Math.max(0, Math.min(duration, position)))}</output>
+            <span>{clock(duration)}</span>
+          </div>
+          {frames ? <div className={styles.steps}>
+            <button disabled={frame === 0 && position < duration} onClick={() => step(-1)}>−1 frame</button>
+            <button disabled={frame === last && position >= 0} onClick={() => step(1)}>+1 frame</button>
+          </div> : <span>Frame timing unavailable · drag to align</span>}
+          <button onClick={() => setAdjust(0)}>{auto === null ? 'Reset alignment' : 'Reset to UTC'}</button>
           {overlap && offset < 0 && <button onClick={() => setPlayback({ currentTime: -offset, isPlaying: false })}>Jump to video start</button>}
         </>}
         <button onClick={close}>Remove POV</button>
