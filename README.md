@@ -36,7 +36,7 @@ Choose a lap to play it and **Ref** on a different lap to compare speeds and ela
 
 Strap the logger firmly to the wheel, as close to the steering axis as possible. No fixed mounting angle, straight-wheel start or stationary calibration is required. The G-force ball shows **vehicle acceleration**, not the direction the driver is pushed: right turns move right, acceleration moves up and braking moves down.
 
-The green dots and outline show the full recording, including samples outside timed laps. The outer ring represents **Peak**, the largest combined lateral and longitudinal acceleration in the log. The inner ring is half that value. Switching laps changes the red ball and trail, not the scale or envelope.
+The green dots show the full recording, including samples outside timed laps. The faint outline smooths the strongest readings in 10° sectors, so individual points can extend beyond it. The outer ring represents **Peak**, the largest measured combined acceleration, and the inner ring is half that value. Switching laps changes the red ball and trail, not the scale or envelope.
 
 - **IMU + GPS** — the gyro tracks sensor rotation. Changes in GPS velocity provide a horizontal reference and correct drift. The reading combines sustained GPS acceleration with short-term, gravity-compensated IMU changes.
 - **GPS only** — the IMU is absent, interrupted or the motion does not provide enough information to resolve orientation. The reading uses changes in GPS velocity alone.

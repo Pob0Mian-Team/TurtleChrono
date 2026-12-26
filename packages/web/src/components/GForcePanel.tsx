@@ -55,15 +55,25 @@ export function GForcePanel() {
     ctx.lineTo(radius, 0);
     ctx.stroke();
 
-    ctx.beginPath();
-    for (const a of envelope.hull) ctx.lineTo(a.lateral * scale, -a.longitudinal * scale);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(78, 204, 163, 0.10)';
-    ctx.fill();
-    ctx.strokeStyle = '#4ecca3';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.lineWidth = 1;
+    const { boundary } = envelope;
+    if (boundary.length >= 3) {
+      // Joining at midpoints keeps the tangent continuous, including at 360°.
+      ctx.beginPath();
+      const first = boundary[0];
+      const last = boundary[boundary.length - 1];
+      ctx.moveTo((last.lateral + first.lateral) * scale / 2, -(last.longitudinal + first.longitudinal) * scale / 2);
+      for (let i = 0; i < boundary.length; i++) {
+        const a = boundary[i];
+        const b = boundary[(i + 1) % boundary.length];
+        ctx.quadraticCurveTo(a.lateral * scale, -a.longitudinal * scale,
+          (a.lateral + b.lateral) * scale / 2, -(a.longitudinal + b.longitudinal) * scale / 2);
+      }
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(78, 204, 163, 0.08)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(78, 204, 163, 0.30)';
+      ctx.stroke();
+    }
     ctx.fillStyle = 'rgba(78, 204, 163, 0.28)';
     for (const a of envelope.samples) ctx.fillRect(a.lateral * scale - 0.75, -a.longitudinal * scale - 0.75, 1.5, 1.5);
 
