@@ -25,6 +25,16 @@ async function child(parent: Blob, name: string) {
   }
 }
 
+// mvhd and mdhd have the same version-dependent clock layout.
+async function readClock(header: Blob) {
+  const data = new DataView(await header.slice(0, 24).arrayBuffer());
+  if (data.byteLength < 16 || data.getUint8(0) > 1) return null;
+  const field = data.getUint8(0) === 1 ? 20 : 12;
+  if (field + 4 > data.byteLength) return null;
+  const scale = data.getUint32(field);
+  return scale ? { field, scale } : null;
+}
+
 // AVFoundation can switch to keyframes only above 2x. Give WebKit a half-length
 // video clock so even 4x stays within that limit. All offsets and sample bytes
 // stay intact: only replace fixed-width fields in a local, video-only Blob.
@@ -42,13 +52,9 @@ export async function webkitVideoSource(file: Blob) {
   }
 
   async function doubleScale(header: Blob, offset: number) {
-    const data = new DataView(await header.slice(0, 24).arrayBuffer());
-    if (data.byteLength < 16 || data.getUint8(0) > 1) return false;
-    const field = data.getUint8(0) === 1 ? 20 : 12;
-    if (field + 4 > data.byteLength) return false;
-    const scale = data.getUint32(field);
-    if (!scale || scale > 0x7fffffff) return false;
-    replace(offset + field, scale * 2);
+    const clock = await readClock(header);
+    if (!clock || clock.scale > 0x7fffffff) return false;
+    replace(offset + clock.field, clock.scale * 2);
     return true;
   }
 
@@ -94,12 +100,12 @@ async function movieUtc(movie: Blob) {
 }
 
 // stts gives decode durations; ctts reorders B-frames into presentation order.
-async function frameTimes(table: Blob, scale: number) {
+async function frameTicks(table: Blob) {
   const stts = await child(table, 'stts');
-  if (!scale || !stts || stts.size < 8 || stts.size > 32_000_008) return null;
+  if (!stts || stts.size < 8 || stts.size > 32_000_008) return null;
   const timing = new DataView(await stts.arrayBuffer());
   const runs = timing.getUint32(4);
-  if (8 + runs * 8 > timing.byteLength) return null;
+  if (timing.getUint8(0) !== 0 || 8 + runs * 8 > timing.byteLength) return null;
   let count = 0;
   for (let i = 0; i < runs; i++) count += timing.getUint32(8 + i * 8);
   if (!count || count > 4_000_000) return null;
@@ -120,24 +126,65 @@ async function frameTimes(table: Blob, scale: number) {
     if (ctts.size < 8 || ctts.size > 8 + count * 8) return null;
     const offsets = new DataView(await ctts.arrayBuffer());
     const entries = offsets.getUint32(4);
-    if (8 + entries * 8 > offsets.byteLength) return null;
+    const version = offsets.getUint8(0);
+    if (version > 1 || 8 + entries * 8 > offsets.byteLength) return null;
+    let reordered = false;
     index = 0;
     for (let i = 0; i < entries; i++) {
       const end = index + offsets.getUint32(8 + i * 8);
       if (end > count) return null;
       const pos = 12 + i * 8;
-      const offset = offsets.getUint8(0) === 1 ? offsets.getInt32(pos) : offsets.getUint32(pos);
+      const offset = version === 1 ? offsets.getInt32(pos) : offsets.getUint32(pos);
+      // Within a run the offset is constant, so only boundaries can reorder.
+      if (index > 0 && index < end && times[index] + offset < times[index - 1]) reordered = true;
       while (index < end) times[index++] += offset;
     }
     if (index !== count) return null;
-    times.sort();
+    if (reordered) times.sort();
   }
-  const first = times[0];
-  for (let i = 0; i < count; i++) times[i] = (times[i] - first) * 1000 / scale;
   return times;
 }
 
+// A trimmed recording may keep decode-only samples before the visible clip.
+// Edit durations use movie ticks, but the start is in media ticks.
+async function presentationTimes(movie: Blob, track: Blob, times: Float64Array, scale: number) {
+  let origin = times[0];
+  let duration = Infinity;
+  const edits = await child(track, 'edts');
+  const list = edits && await child(edits, 'elst');
+  if (list) {
+    // A single normal-speed edit maps directly to the player's timeline.
+    // Don't offer misleading steps for splices, empty edits or rate changes.
+    const edit = new DataView(await list.slice(0, 28).arrayBuffer());
+    if (edit.byteLength < 20 || edit.getUint8(0) > 1 || edit.getUint32(4) !== 1) return null;
+    const wide = edit.getUint8(0) === 1;
+    if ((wide && edit.byteLength < 28) || edit.getUint32(wide ? 24 : 16) !== 0x10000) return null;
+    origin = wide ? Number(edit.getBigInt64(16)) : edit.getInt32(12);
+    if (origin < 0 || !Number.isSafeInteger(origin)) return null;
+    const header = await child(movie, 'mvhd');
+    const clock = header && await readClock(header);
+    if (!clock) return null;
+    const length = wide ? Number(edit.getBigUint64(8)) : edit.getUint32(8);
+    if (length) duration = length * 1000 / clock.scale;
+  }
+
+  // Include the frame spanning the cut, even if the edit starts mid-frame.
+  const start = frameAt(times, origin);
+  if (start > 0 && times[start] === times[start - 1]) return null;
+  let end = start;
+  for (; end < times.length; end++) {
+    const ms = Math.max(0, times[end] - origin) * 1000 / scale;
+    if (ms >= duration) break;
+    if (end > start && ms <= times[end - 1]) return null;
+    times[end] = ms;
+  }
+  if (end === start) return null;
+  return start === 0 && end === times.length ? times : times.subarray(start, end);
+}
+
 async function videoFrames(movie: Blob) {
+  // A fragmented movie's sample table covers at most its initial segment.
+  if (await child(movie, 'mvex')) return null;
   for await (const track of boxes(movie)) {
     if (track.type !== 'trak') continue;
     const media = await child(track.data, 'mdia');
@@ -148,10 +195,10 @@ async function videoFrames(movie: Blob) {
     const info = await child(media, 'minf');
     const table = info && await child(info, 'stbl');
     if (!table || !mdhd) continue;
-    const header = new DataView(await mdhd.slice(0, 24).arrayBuffer());
-    if (header.byteLength < 16) continue;
-    const pos = header.getUint8(0) === 1 ? 20 : 12;
-    if (header.byteLength >= pos + 4) return frameTimes(table, header.getUint32(pos));
+    const clock = await readClock(mdhd);
+    if (!clock) continue;
+    const ticks = await frameTicks(table);
+    return ticks && presentationTimes(movie, track.data, ticks, clock.scale);
   }
   return null;
 }
@@ -182,9 +229,6 @@ export function frameAt(times: Float64Array, position: number) {
 // Video position at the first session point. Lap changes only shift the playhead.
 export function videoOffset(header: LogHeader | null, firstTick: number, videoUtc: number | null) {
   if (!header || videoUtc === null || header.utcYear < 1980) return null;
-  const sync = reconstructUtc(header, header.tickOnUtcSync);
-  if (sync.getUTCFullYear() !== header.utcYear || sync.getUTCMonth() + 1 !== header.utcMonth ||
-      sync.getUTCDate() !== header.utcDay || sync.getUTCHours() !== header.utcHour ||
-      sync.getUTCMinutes() !== header.utcMinute || sync.getUTCSeconds() !== header.utcSecond) return null;
-  return sync.getTime() + firstTick - header.tickOnUtcSync - videoUtc;
+  const offset = reconstructUtc(header, firstTick).getTime() - videoUtc;
+  return Number.isFinite(offset) ? offset : null;
 }
