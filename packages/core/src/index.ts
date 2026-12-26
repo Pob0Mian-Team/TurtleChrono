@@ -22,5 +22,7 @@ export {
   detectGateCrossings,
   splitLaps,
   computeLapDelta,
+  prepareTrack,
+  sessionFromTrack,
   processSession,
 } from './processor';

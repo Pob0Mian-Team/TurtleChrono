@@ -7,6 +7,9 @@ import {
   detectGateCrossings,
   splitLaps,
   computeLapDelta,
+  prepareTrack,
+  sessionFromTrack,
+  processSession,
 } from '../src/processor';
 import type { GPSLocationRecord, GPSQualityRecord, IMURecord, GPSPoint, Gate, Lap } from '../src/types';
 
@@ -44,6 +47,17 @@ describe('filterGPS', () => {
     expect(result).toHaveLength(4);
     expect(result[0].fixType).toBe(3);
     expect(result[0].hdop).toBe(1.0);
+  });
+
+  it('uses a lone quality record before and after its timestamp', () => {
+    const points = filterGPS(locations, [qualities[2]]);
+    expect(points.map((p) => p.satellites)).toEqual([12, 12, 12, 12]);
+  });
+
+  it('rejects no-fix and invalid HDOP records even with a 3D fix type', () => {
+    const invalid = { ...qualities[0], fixQuality: 0 };
+    const badHdop = { ...qualities[2], hdop: NaN };
+    expect(filterGPS(locations, [badHdop, invalid])).toEqual([]);
   });
 
   it('matches quality by nearest timestamp when timestamps differ', () => {
@@ -103,6 +117,19 @@ describe('interpolateIMU', () => {
 
     const result = interpolateIMU(points, imuRecords);
     expect(result[0].accel[0]).toBeCloseTo(1, 5);
+  });
+
+  it('holds the last IMU measurement without extrapolating or mutating GPS input', () => {
+    const point = filterGPS([
+      { timestampMs: 4000, latitude: 0, longitude: 0, speedKmh: 0, courseDeg: 0 },
+    ], [])[0];
+    const last = imuRecords[2];
+    for (const records of [[last], [last, imuRecords[0]], [last, last]]) {
+      const [result] = interpolateIMU([point], records);
+      expect(result.accel).toEqual(last.accel);
+      expect(result.gyro).toEqual(last.gyro);
+    }
+    expect(point.accel).toEqual([0, 0, 0]);
   });
 
   it('returns points unchanged when no IMU records', () => {
@@ -193,6 +220,25 @@ describe('detectGateCrossings', () => {
     expect(crossings).toEqual([1, 2, 3]);
   });
 
+  it('counts the first on-gate sample once, only if the path changes sides', () => {
+    const below = makePoint(0, 31.231);
+    const onGate = makePoint(40, 31.232);
+    const stillOnGate = makePoint(80, 31.232);
+    const above = makePoint(120, 31.233);
+    expect(detectGateCrossings([below, onGate, stillOnGate, above], gate)).toEqual([1]);
+    expect(detectGateCrossings([below, onGate, below], gate)).toEqual([]);
+    expect(detectGateCrossings([onGate, stillOnGate, above], gate)).toEqual([]);
+  });
+
+  it('includes the gate endpoint but not the extension of the gate line', () => {
+    const points = [makePoint(0, 31.231), makePoint(40, 31.233)];
+    const atEnd = points.map((p) => ({ ...p, longitude: gate.pointB.longitude }));
+    const outside = [...points, makePoint(80, 31.232), makePoint(120, 31.231)]
+      .map((p) => ({ ...p, longitude: 121.481 }));
+    expect(detectGateCrossings(atEnd, gate)).toEqual([1]);
+    expect(detectGateCrossings(outside, gate)).toEqual([]);
+  });
+
   it('returns empty if no crossings', () => {
     const points = [
       makePoint(0, 31.225),
@@ -240,10 +286,87 @@ describe('splitLaps', () => {
     expect(laps[2].endTimeMs).toBe(points[7].timestampMs);
   });
 
+  it('orders session samples before computing distance, laps and the best time', () => {
+    const gpsLocation = [
+      makePoint(200, 31.231), makePoint(40, 31.233), makePoint(0, 31.231),
+      makePoint(240, 31.233), makePoint(240, 31.231),
+    ];
+    const session = processSession({ gpsLocation, header: null, gpsQuality: [], imu: [] }, gate);
+    expect(session.points.map((p) => p.timestampMs)).toEqual([0, 40, 200, 240, 240]);
+    expect(gpsLocation[0].timestampMs).toBe(200);
+    expect(session.totalDistance).toBeCloseTo(4 * haversineDistance(31.231, 121.475, 31.233, 121.475));
+    expect(session.laps.map((lap) => lap.durationMs)).toEqual([160, 40]);
+    expect(session.bestLapIndex).toBe(1);
+    expect(session.laps[1].points[0].distanceFromStart).toBeCloseTo(session.totalDistance / 2);
+  });
+
   it('returns empty array for fewer than 2 crossings', () => {
     const points = [makePoint(0, 31.230), makePoint(40, 31.233)];
     const laps = splitLaps(points, gate);
     expect(laps).toHaveLength(0);
+  });
+});
+
+describe('prepareTrack', () => {
+  const wrap = 2 ** 32;
+  const location = (timestampMs: number): GPSLocationRecord => ({
+    timestampMs, latitude: 31, longitude: 121, speedKmh: 50, courseDeg: 0,
+  });
+  const quality = (timestampMs: number, hdop: number): GPSQualityRecord => ({
+    timestampMs, hdop, vdop: 1, fixQuality: 1, satellites: 8, fixType: 3,
+  });
+  const imuSample = (timestampMs: number, x: number): IMURecord => ({
+    timestampMs, accel: [x, 0, 0], gyro: [0, x, 0],
+  });
+
+  it('orders a wrapped track and aligns quality and IMU without changing raw ticks', () => {
+    const gpsLocation = [location(wrap - 20), location(50), location(10)];
+    const gpsQuality = [quality(60, 0.8), quality(wrap - 5, 1.1)];
+    const imu = [imuSample(wrap - 30, 0), imuSample(30, 6)];
+    const points = prepareTrack({ header: null, gpsLocation, gpsQuality, imu });
+    expect(points.map((p) => p.timestampMs)).toEqual([wrap - 20, wrap + 10, wrap + 50]);
+    expect(points.map((p) => p.hdop)).toEqual([1.1, 1.1, 0.8]);
+    expect(points.map((p) => p.accel[0])).toEqual([1, 4, 6]);
+    expect(sessionFromTrack(points).laps[0].durationMs).toBe(70);
+    expect(gpsLocation[1].timestampMs).toBe(50);
+    expect(gpsQuality[0].timestampMs).toBe(60);
+    expect(imu[1].timestampMs).toBe(30);
+  });
+
+  it('interpolates across rollover when the first position comes after the wrap', () => {
+    const [point] = prepareTrack({
+      header: null, gpsLocation: [location(10)],
+      gpsQuality: [quality(wrap - 1, 1), quality(40, 6)],
+      imu: [imuSample(wrap - 10, 0), imuSample(30, 6)],
+    });
+    expect(point.timestampMs).toBe(10);
+    expect(point.gyro[1]).toBe(3);
+  });
+});
+
+describe('sessionFromTrack', () => {
+  it('reuses the entire prepared track as one lap only when the gate is omitted', () => {
+    const points = prepareTrack({
+      header: null, gpsQuality: [], imu: [],
+      gpsLocation: [
+        { timestampMs: 1000, latitude: 31, longitude: 121, speedKmh: 50, courseDeg: 0 },
+        { timestampMs: 1600, latitude: 31.001, longitude: 121, speedKmh: 50, courseDeg: 0 },
+      ],
+    });
+    const single = sessionFromTrack(points);
+    expect(single.laps[0].points).toBe(points);
+    expect(single.laps[0]).toMatchObject({ startIndex: 0, endIndex: 1, startTimeMs: 1000, durationMs: 600 });
+    expect(single.bestLapIndex).toBe(0);
+    const gated = sessionFromTrack(points, {
+      pointA: { latitude: 31.0005, longitude: 120.999 },
+      pointB: { latitude: 31.0005, longitude: 121.001 },
+    });
+    expect(gated.laps).toEqual([]);
+    expect(gated.bestLapIndex).toBe(-1);
+  });
+
+  it('does not create a single lap for an empty track', () => {
+    expect(sessionFromTrack([])).toEqual({ points: [], laps: [], totalDistance: 0, bestLapIndex: -1 });
   });
 });
 
@@ -292,6 +415,23 @@ describe('computeLapDelta', () => {
     const reference = makeLap([0, 1000, 2000, 3000], [50, 50, 50, 50]);
     const delta = computeLapDelta(current, reference);
     expect(delta.totalTimeDeltaMs).toBeLessThan(0);
+  });
+
+  it('compares equal meters mid-lap and actual finish times for unequal lap lengths', () => {
+    const current = makeLap([5000, 5800, 7100], []);
+    const reference = makeLap([1000, 2000, 3000], []);
+    current.points.forEach((point, i) => { point.distanceFromStart = 100 + i * 5; });
+    reference.points.forEach((point, i) => { point.distanceFromStart = 200 + i * 10; });
+    const delta = computeLapDelta(current, reference);
+    expect(delta.points.map((p) => p.distance)).toEqual([0, 5, 10]);
+    expect(delta.points.map((p) => p.deltaMs)).toEqual([0, 300, 100]);
+    expect(delta.totalTimeDeltaMs).toBe(100);
+  });
+
+  it('does not accumulate a delta against an identical lap while stationary', () => {
+    const lap = makeLap([0, 1000, 2000, 3000], []);
+    lap.points[2].distanceFromStart = lap.points[1].distanceFromStart;
+    expect(computeLapDelta(lap, lap).points.map((p) => p.deltaMs)).toEqual([0, 0, 0, 0]);
   });
 
   it('handles empty laps', () => {
