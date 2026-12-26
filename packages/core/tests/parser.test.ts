@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseLog, ParseError } from '../src/parser';
+import { reconstructUtc } from '../src/time-utils';
 import { LogBuilder } from './helpers';
 
 describe('parseLog', () => {
@@ -69,6 +70,18 @@ describe('parseLog', () => {
     expect(() => parseLog(buf)).toThrow(ParseError);
   });
 
+  it.each([
+    [0x88, 32],
+    [0x01, 28],
+    [0x02, 16],
+    [0x03, 16],
+  ])('reports the tag offset when record %i is one byte short', (tag, size) => {
+    const bytes = new Uint8Array(17 + size);
+    bytes[0] = 0x02;
+    bytes[17] = tag;
+    expect(() => parseLog(bytes.buffer)).toThrow(/offset 17: Truncated/);
+  });
+
   it('throws on unknown tag', () => {
     const buf = new ArrayBuffer(2);
     const v = new DataView(buf);
@@ -83,11 +96,12 @@ describe('parseLog', () => {
     const log = parseLog(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
 
     expect(log.header).not.toBeNull();
-    expect(log.gpsLocation.length).toBeGreaterThan(0);
-    for (const rec of log.gpsLocation) {
-      expect(Math.abs(rec.latitude)).toBeLessThanOrEqual(90);
-      expect(Math.abs(rec.longitude)).toBeLessThanOrEqual(180);
-    }
+    const first = log.gpsLocation[0];
+    expect(first).toMatchObject({ latitude: 31.0287783, longitude: 121.4418481 });
+    expect(reconstructUtc(log.header!, first.timestampMs).toISOString()).toBe('2026-04-23T11:52:41.013Z');
+    expect(log.gpsLocation.every(rec =>
+      Math.abs(rec.latitude) <= 90 && Math.abs(rec.longitude) <= 180,
+    )).toBe(true);
     expect(log.imu.length).toBeGreaterThan(0);
     expect(log.gpsQuality.length).toBeGreaterThan(0);
   });
