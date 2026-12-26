@@ -1,4 +1,3 @@
-import { FocusWrapper } from './components/FocusWrapper';
 import { Sidebar } from './components/Sidebar';
 import { MapPanel } from './components/MapPanel';
 import { GForcePanel } from './components/GForcePanel';
@@ -15,12 +14,12 @@ export default function App() {
         <Sidebar />
       </div>
       <div className={styles.leftColumn}>
-        <FocusWrapper className={styles.mapPanel}>
+        <div className={styles.instrument}>
           <MapPanel />
-        </FocusWrapper>
-        <FocusWrapper className={styles.gforcePanel}>
+        </div>
+        <div className={styles.instrument}>
           <GForcePanel />
-        </FocusWrapper>
+        </div>
         <div className={styles.lapInfoPanel}>
           <LapInfoPanel />
         </div>

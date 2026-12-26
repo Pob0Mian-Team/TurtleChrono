@@ -21,14 +21,16 @@
 
 .scrubber {
   flex: 1;
+  height: 24px;
   accent-color: #4ecca3;
 }
 
 .timeLabel {
   font-family: 'SF Mono', 'Fira Code', monospace;
   font-size: 13px;
-  min-width: 100px;
-  text-align: center;
+  flex: none;
+  white-space: nowrap;
+  text-align: right;
 }
 
 .speedBtn {
@@ -41,7 +43,7 @@
   font-size: 13px;
 }
 
-.speedBtn.active {
+.speedBtn[aria-pressed='true'] {
   background: #4ecca3;
   color: #1a1a2e;
 }

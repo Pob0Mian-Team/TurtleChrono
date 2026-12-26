@@ -7,15 +7,13 @@ const MAX_G = 2.0;
 
 export function GForcePanel() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const trailRef = useRef<{ x: number; y: number }[]>([]);
-
-  const session = useSessionStore((s) => s.session);
-  const currentLapIndex = useSessionStore((s) => s.currentLapIndex);
-  const playback = useSessionStore((s) => s.playback);
+  const lap = useSessionStore(s => s.session?.laps[s.currentLapIndex]);
+  const hasIMU = useSessionStore(s => s.hasIMU);
+  const pointIndex = useSessionStore(s => s.pointIndex);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || !lap) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -45,56 +43,32 @@ export function GForcePanel() {
     ctx.lineTo(size - 10, cy);
     ctx.stroke();
 
-    // Find current G values
-    let lateralG = 0;
-    let longitudinalG = 0;
-
-    if (session) {
-      const lap = session.laps[currentLapIndex];
-      if (lap && lap.points.length > 0) {
-        const targetTime = lap.points[0].timestampMs + playback.currentTime;
-        let closest = lap.points[0];
-        for (const p of lap.points) {
-          if (Math.abs(p.timestampMs - targetTime) < Math.abs(closest.timestampMs - targetTime)) {
-            closest = p;
-          }
-        }
-        lateralG = closest.accel[0] / 9.81;
-        longitudinalG = -closest.accel[1] / 9.81;
-      }
-    }
-
-    const dotX = cx + lateralG * scale;
-    const dotY = cy + longitudinalG * scale;
-
-    // Trail
-    trailRef.current.push({ x: dotX, y: dotY });
-    if (trailRef.current.length > 30) trailRef.current.shift();
-
-    ctx.beginPath();
-    for (let i = 0; i < trailRef.current.length - 1; i++) {
-      const t = trailRef.current[i];
-      const alpha = (i + 1) / trailRef.current.length * 0.5;
+    // Derive the trail from this lap, not from the frame rate or previous seeks.
+    const points = lap.points;
+    const first = Math.max(0, pointIndex - 30);
+    for (let i = first; i < pointIndex; i++) {
+      const [x, y] = points[i].accel;
+      const alpha = (i - first + 1) / (pointIndex - first) * 0.5;
       ctx.fillStyle = `rgba(233, 69, 96, ${alpha})`;
       ctx.beginPath();
-      ctx.arc(t.x, t.y, 2, 0, Math.PI * 2);
+      ctx.arc(cx + x / 9.81 * scale, cy - y / 9.81 * scale, 2, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Current dot
+    const [x, y] = points[pointIndex].accel;
     ctx.beginPath();
-    ctx.arc(dotX, dotY, 5, 0, Math.PI * 2);
+    ctx.arc(cx + x / 9.81 * scale, cy - y / 9.81 * scale, 5, 0, Math.PI * 2);
     ctx.fillStyle = '#e94560';
     ctx.fill();
     ctx.strokeStyle = '#fff';
     ctx.lineWidth = 1;
     ctx.stroke();
-  }, [session, currentLapIndex, playback.currentTime]);
+  }, [lap, pointIndex]);
 
-  if (!session) {
+  if (!lap || !hasIMU) {
     return (
       <div className={styles.container}>
-        <span className={styles.noData}>No data</span>
+        <span className={styles.noData}>{lap ? 'No IMU samples' : 'No data'}</span>
       </div>
     );
   }

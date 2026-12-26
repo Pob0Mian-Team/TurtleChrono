@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,6 +7,10 @@
     <style>
       *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
       html, body, #root { width: 100%; height: 100%; overflow: hidden; background: #1a1a2e; }
+      button:disabled, input:disabled { cursor: not-allowed; opacity: 0.55; }
+      :focus-visible { outline: 2px solid #4ecca3; outline-offset: 2px; }
+      button, input { font-family: inherit; }
+      body { font-variant-numeric: tabular-nums; }
     </style>
   </head>
   <body>

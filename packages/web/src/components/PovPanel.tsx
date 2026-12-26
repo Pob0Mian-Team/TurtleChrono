@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ProcessedSession } from '@turtlechrono/core';
 import { useSessionStore } from '../store/session-store';
+import { formatLapTime } from '../utils/format';
 import { frameAt, readMovie, videoOffset, webkitVideoSource, type MovieTiming } from '../utils/pov';
 import styles from './PovPanel.module.css';
 
@@ -22,49 +23,51 @@ function VideoPicker({ session }: { session: ProcessedSession }) {
   );
 }
 
-function clock(ms: number) {
-  const rounded = Math.round(ms);
-  const seconds = ((rounded % 60000) / 1000).toFixed(3).padStart(6, '0');
-  return `${Math.floor(rounded / 60000)}:${seconds}`;
-}
-
 function Player({ session, file, close }: { session: ProcessedSession; file: File; close: () => void }) {
   const ref = useRef<HTMLVideoElement>(null);
   const sync = useRef({ target: 0, time: 0, driftSince: 0 });
   const [movie, setMovie] = useState<MovieTiming>();
-  const { utc, frames } = movie ?? {};
-  const [duration, setDuration] = useState(0);
+  const utc = movie?.utc;
+  const [mediaDuration, setMediaDuration] = useState(0);
   const [scale, setScale] = useState(1);
+  const duration = mediaDuration * scale;
+  const frames = movie?.frames && movie.frames[movie.frames.length - 1] < duration ? movie.frames : null;
   const [error, setError] = useState(false);
   const [adjust, setAdjust] = useState(0);
   const [locked, setLocked] = useState(false);
-  const header = useSessionStore(s => s.rawLog?.header ?? null);
+  const header = useSessionStore(s => s.logHeader);
   const points = session.points;
   const lap = session.laps[useSessionStore(s => s.currentLapIndex)];
   const { isPlaying, currentTime, speed } = useSessionStore(s => s.playback);
   const setPlayback = useSessionStore(s => s.setPlayback);
 
   useEffect(() => {
+    if (error) return;
     const video = ref.current!;
     let disposed = false;
     let url: string | undefined;
-    async function load() {
+    // Don't start two file scans when StrictMode immediately replays the effect.
+    queueMicrotask(async () => {
+      if (disposed) return;
+      const timing = readMovie(file).catch(() => ({ utc: null, frames: null }));
       const source = navigator.vendor === 'Apple Computer, Inc.'
         ? await webkitVideoSource(file).catch(() => null) : null;
       if (disposed) return;
       setScale(source ? 2 : 1);
       url = URL.createObjectURL(source ?? file);
       video.src = url;
-    }
-    load();
-    readMovie(file).then(setMovie, () => setMovie({ utc: null, frames: null }));
+      const result = await timing;
+      if (!disposed) setMovie(result);
+    });
     return () => {
       disposed = true;
+      if (!url) return;
       video.pause();
       video.removeAttribute('src');
-      if (url) URL.revokeObjectURL(url);
+      video.load();
+      URL.revokeObjectURL(url);
     };
-  }, [file]);
+  }, [file, error]);
 
   const first = points[0].timestampMs;
   const auto = useMemo(() => videoOffset(header, first, utc ?? null), [header, first, utc]);
@@ -89,10 +92,11 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
     if (!frames) return;
     if (outside) return align(position < 0 ? 0 : end);
     const next = frame + direction;
-    // Keep the sub-frame phase so stepping back undoes a step forward.
-    const phase = position - frames[frame];
-    const limit = (frames[next + 1] ?? duration) - 0.001;
-    align(Math.min(frames[next] + phase, limit));
+    // Preserve relative phase so stepping back also undoes a step into a shorter frame.
+    const width = (frames[frame + 1] ?? duration) - frames[frame];
+    const phase = Math.max(0, position - frames[frame]) / width;
+    const targetWidth = (frames[next + 1] ?? duration) - frames[next];
+    align(frames[next] + phase * targetWidth);
   }
 
   useEffect(() => {
@@ -128,7 +132,7 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
       clock.driftSince = 0;
     }
     if (play && video.paused) {
-      video.play().catch(e => { if (e.name !== 'AbortError') setError(true); });
+      video.play().catch(e => { if (ref.current === video && e.name !== 'AbortError') setError(true); });
     }
   }, [ready, isPlaying, speed, position, outside, duration, scale]);
 
@@ -136,7 +140,15 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
     <>
       <div className={styles.frame}>
         <video ref={ref} muted playsInline onError={() => setError(true)}
-          onLoadedMetadata={e => setDuration(e.currentTarget.duration * 1000 * scale)} />
+          onLoadedMetadata={e => {
+            const { duration, videoWidth } = e.currentTarget;
+            if (!videoWidth || !Number.isFinite(duration) || duration <= 0) setError(true);
+            else setMediaDuration(duration * 1000);
+          }}
+          onDurationChange={e => {
+            const { duration } = e.currentTarget;
+            if (Number.isFinite(duration) && duration > 0) setMediaDuration(duration * 1000);
+          }} />
         {error ? <span>Cannot play POV. Try Safari for HEVC or use H.264 MP4.</span> :
           !ready ? <span>Reading video…</span> : outside && <span>
             {!overlap ? 'No overlap with this lap' : position < 0 ? 'Before video start' : 'After video end'}
@@ -167,13 +179,13 @@ function Player({ session, file, close }: { session: ProcessedSession; file: Fil
             <label>
               Drag to align POV with paused log
               <input type="range" min={0} max={end} step="any" value={cursor}
-                aria-label="Align POV" aria-valuetext={clock(cursor)}
+                aria-label="Align POV" aria-valuetext={formatLapTime(cursor)}
                 onPointerDown={() => setPlayback({ isPlaying: false })}
                 onChange={e => align(e.target.valueAsNumber)} />
             </label>
             <div className={styles.status}>
-              <output>{clock(Math.max(0, Math.min(duration, position)))}</output>
-              <span>{clock(duration)}</span>
+              <output>{formatLapTime(Math.max(0, Math.min(duration, position)))}</output>
+              <span>{formatLapTime(duration)}</span>
             </div>
           </div>
           {frames ? <div className={styles.steps}>

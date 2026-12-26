@@ -1,17 +1,6 @@
 import { useSessionStore } from '../store/session-store';
+import { formatLapTime, formatDelta } from '../utils/format';
 import styles from './LapInfoPanel.module.css';
-
-function formatLapTime(ms: number): string {
-  const totalSec = ms / 1000;
-  const min = Math.floor(totalSec / 60);
-  const sec = totalSec % 60;
-  return `${min}:${sec.toFixed(3).padStart(6, '0')}`;
-}
-
-function formatDelta(ms: number): string {
-  const prefix = ms >= 0 ? '+' : '';
-  return `${prefix}${(ms / 1000).toFixed(3)}s`;
-}
 
 export function LapInfoPanel() {
   const session = useSessionStore((s) => s.session);
@@ -19,6 +8,7 @@ export function LapInfoPanel() {
   const bestLapIndex = useSessionStore((s) => s.session?.bestLapIndex ?? -1);
   const lapDelta = useSessionStore((s) => s.lapDelta);
   const playback = useSessionStore((s) => s.playback);
+  const pointIndex = useSessionStore(s => s.pointIndex);
 
   if (!session || session.laps.length === 0) {
     return (
@@ -29,29 +19,9 @@ export function LapInfoPanel() {
   }
 
   const lap = session.laps[currentLapIndex];
-  if (!lap) return null;
-
   const bestLap = session.laps[bestLapIndex];
-
-  let closestPointIndex = -1;
-  if (lap.points.length > 0) {
-    const targetTime = lap.points[0].timestampMs + playback.currentTime;
-    let closestDist = Infinity;
-    for (let i = 0; i < lap.points.length; i++) {
-      const dist = Math.abs(lap.points[i].timestampMs - targetTime);
-      if (dist < closestDist) {
-        closestDist = dist;
-        closestPointIndex = i;
-      }
-    }
-  }
-
-  const currentSpeed = closestPointIndex >= 0 ? lap.points[closestPointIndex].speedKmh : 0;
-
-  let currentDeltaMs: number | null = null;
-  if (lapDelta && closestPointIndex >= 0 && closestPointIndex < lapDelta.points.length) {
-    currentDeltaMs = lapDelta.points[closestPointIndex].deltaMs;
-  }
+  const currentSpeed = lap.points[pointIndex].speedKmh;
+  const currentDeltaMs = lapDelta?.points[pointIndex].deltaMs ?? null;
 
   return (
     <div className={styles.panel}>
@@ -80,7 +50,7 @@ export function LapInfoPanel() {
           <span className={styles.label}>Delta</span>
           <span
             className={`${styles.value} ${
-              currentDeltaMs >= 0 ? styles.deltaPos : styles.deltaNeg
+              currentDeltaMs > 0 ? styles.deltaPos : styles.deltaNeg
             }`}
           >
             {formatDelta(currentDeltaMs)}

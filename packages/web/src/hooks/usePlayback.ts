@@ -1,66 +1,35 @@
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect } from 'react';
 import { useSessionStore } from '../store/session-store';
 
 export function usePlayback() {
-  const playback = useSessionStore((s) => s.playback);
-  const currentLapIndex = useSessionStore((s) => s.currentLapIndex);
-  const session = useSessionStore((s) => s.session);
-  const setPlayback = useSessionStore((s) => s.setPlayback);
-  const rafRef = useRef<number>(0);
-  const lastTimeRef = useRef<number>(0);
-  const currentTimeRef = useRef(playback.currentTime);
-  currentTimeRef.current = playback.currentTime;
-  const speedRef = useRef(playback.speed);
-  speedRef.current = playback.speed;
-
-  const lap = session?.laps[currentLapIndex];
-  const lapDuration = lap?.durationMs ?? 0;
-
-  const animate = useCallback(
-    (timestamp: number) => {
-      if (lastTimeRef.current === 0) {
-        lastTimeRef.current = timestamp;
-      }
-
-      const deltaMs = (timestamp - lastTimeRef.current) * speedRef.current;
-      lastTimeRef.current = timestamp;
-
-      const newTime = currentTimeRef.current + deltaMs;
-      currentTimeRef.current = newTime;
-
-      if (newTime >= lapDuration) {
-        setPlayback({ currentTime: lapDuration, isPlaying: false });
-        return;
-      }
-
-      setPlayback({ currentTime: newTime });
-      rafRef.current = requestAnimationFrame(animate);
-    },
-    [lapDuration, setPlayback],
-  );
+  const playback = useSessionStore(s => s.playback);
+  const duration = useSessionStore(s => s.session?.laps[s.currentLapIndex].durationMs ?? 0);
+  const setPlayback = useSessionStore(s => s.setPlayback);
 
   useEffect(() => {
-    if (playback.isPlaying) {
-      lastTimeRef.current = 0;
-      rafRef.current = requestAnimationFrame(animate);
-    }
-    return () => {
-      if (rafRef.current) {
-        cancelAnimationFrame(rafRef.current);
+    if (!playback.isPlaying) return;
+    let lastTime: number | undefined;
+    let frame = requestAnimationFrame(animate);
+    function animate(timestamp: number) {
+      // Read the latest seek and speed without restarting the animation on each render.
+      const { isPlaying, currentTime, speed } = useSessionStore.getState().playback;
+      if (!isPlaying) return;
+      const next = currentTime + (timestamp - (lastTime ?? timestamp)) * speed;
+      lastTime = timestamp;
+      if (next >= duration) {
+        setPlayback({ currentTime: duration, isPlaying: false });
+        return;
       }
-    };
-  }, [playback.isPlaying, animate]);
+      if (next !== currentTime) setPlayback({ currentTime: next });
+      frame = requestAnimationFrame(animate);
+    }
+    return () => cancelAnimationFrame(frame);
+  }, [playback.isPlaying, duration, setPlayback]);
 
-  const play = useCallback(() => setPlayback({ isPlaying: true }), [setPlayback]);
-  const pause = useCallback(() => setPlayback({ isPlaying: false }), [setPlayback]);
-  const seek = useCallback(
-    (time: number) => setPlayback({ currentTime: time }),
-    [setPlayback],
-  );
-  const setSpeed = useCallback(
-    (speed: 1 | 2 | 4) => setPlayback({ speed }),
-    [setPlayback],
-  );
+  function togglePlayback() {
+    if (playback.isPlaying) setPlayback({ isPlaying: false });
+    else if (duration > 0) setPlayback({ isPlaying: true, currentTime: playback.currentTime >= duration ? 0 : playback.currentTime });
+  }
 
-  return { play, pause, seek, setSpeed };
+  return { playback, duration, setPlayback, togglePlayback };
 }

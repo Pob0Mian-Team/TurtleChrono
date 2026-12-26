@@ -11,6 +11,7 @@
 }
 
 .sidebar {
+  min-height: 0;
   grid-column: 1;
   grid-row: 1 / -1;
 }
@@ -25,14 +26,11 @@
   overflow: hidden;
 }
 
-.mapPanel {
-  height: 35vh;
-  aspect-ratio: 1;
-  flex-shrink: 0;
-}
-
-.gforcePanel {
-  height: 35vh;
+.instrument {
+  position: relative;
+  overflow: hidden;
+  border-radius: 4px;
+  height: min(35vh, calc(50vh - 122px));
   aspect-ratio: 1;
   flex-shrink: 0;
 }
