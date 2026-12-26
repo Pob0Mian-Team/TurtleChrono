@@ -1,48 +1,87 @@
-import { useRef, useEffect } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSessionStore } from '../store/session-store';
+import { gForceEnvelope } from '../utils/g-force';
 import styles from './GForcePanel.module.css';
 
-const CANVAS_SIZE = 240;
-const MAX_G = 2;
 const G = 9.80665;
 const sources = { fused: 'IMU + GPS', gps: 'GPS only', stopped: 'Stopped' };
 
+function canvasContext(canvas: HTMLCanvasElement, size: number) {
+  const pixels = Math.round(size * window.devicePixelRatio);
+  if (canvas.width !== pixels || canvas.height !== pixels) canvas.width = canvas.height = pixels;
+  const ctx = canvas.getContext('2d')!;
+  ctx.setTransform(pixels / size, 0, 0, pixels / size, pixels / 2, pixels / 2);
+  ctx.clearRect(-size / 2, -size / 2, size, size);
+  return ctx;
+}
+
 export function GForcePanel() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const container = useRef<HTMLDivElement>(null);
+  const background = useRef<HTMLCanvasElement>(null);
+  const foreground = useRef<HTMLCanvasElement>(null);
+  const [size, setSize] = useState(0);
+  const track = useSessionStore(s => s.track);
   const lap = useSessionStore(s => s.session?.laps[s.currentLapIndex]);
   const pointIndex = useSessionStore(s => s.pointIndex);
   const acceleration = lap?.points[pointIndex].vehicleAccel;
+  const envelope = useMemo(() => track && gForceEnvelope(track), [track]);
+  // Keep the peak marker inside the panel and clear of the direction labels.
+  const radius = Math.max(0, size / 2 - 24);
+  const scale = envelope?.peak ? radius / envelope.peak : 0;
 
-  useEffect(() => {
-    const ctx = canvasRef.current?.getContext('2d');
-    if (!ctx || !lap || !acceleration) return;
-    const center = CANVAS_SIZE / 2;
-    const scale = (center - 20) / (MAX_G * G);
-    ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      setSize(Math.min(entry.contentRect.width, entry.contentRect.height));
+    });
+    observer.observe(container.current!);
+    return () => observer.disconnect();
+  }, []);
+
+  // This layer is independent of lap selection and the playback clock.
+  useLayoutEffect(() => {
+    if (!background.current || !envelope || !radius) return;
+    const ctx = canvasContext(background.current, size);
     ctx.beginPath();
-    ctx.arc(center, center, center - 10, 0, Math.PI * 2);
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
     ctx.fillStyle = '#0f3460';
     ctx.fill();
     ctx.strokeStyle = '#315883';
-    ctx.lineWidth = 1;
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(center, 36);
-    ctx.lineTo(center, CANVAS_SIZE - 36);
-    ctx.moveTo(36, center);
-    ctx.lineTo(CANVAS_SIZE - 36, center);
+    ctx.arc(0, 0, radius / 2, 0, Math.PI * 2);
+    ctx.moveTo(0, -radius);
+    ctx.lineTo(0, radius);
+    ctx.moveTo(-radius, 0);
+    ctx.lineTo(radius, 0);
     ctx.stroke();
+
+    ctx.beginPath();
+    for (const a of envelope.hull) ctx.lineTo(a.lateral * scale, -a.longitudinal * scale);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(78, 204, 163, 0.10)';
+    ctx.fill();
+    ctx.strokeStyle = '#4ecca3';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    ctx.fillStyle = 'rgba(78, 204, 163, 0.28)';
+    for (const a of envelope.samples) ctx.fillRect(a.lateral * scale - 0.75, -a.longitudinal * scale - 0.75, 1.5, 1.5);
 
     ctx.font = '12px system-ui';
     ctx.fillStyle = '#afc4de';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('Accel', center, 24);
-    ctx.fillText('Brake', center, CANVAS_SIZE - 24);
-    ctx.fillText('L', 24, center);
-    ctx.fillText('R', CANVAS_SIZE - 24, center);
+    const label = radius + 13;
+    ctx.fillText('Accel', 0, -label);
+    ctx.fillText('Brake', 0, label);
+    ctx.fillText('L', -label, 0);
+    ctx.fillText('R', label, 0);
+  }, [envelope, radius, scale, size]);
 
-    // Never carry a trail across a stop or a gap in GPS coverage.
+  useLayoutEffect(() => {
+    if (!foreground.current || !size) return;
+    const ctx = canvasContext(foreground.current, size);
+    if (!lap || !acceleration) return;
     if (acceleration.source !== 'stopped') {
       for (let i = pointIndex - 1; i >= Math.max(0, pointIndex - 30); i--) {
         const p = lap.points[i];
@@ -50,27 +89,30 @@ export function GForcePanel() {
         if (!a || a.source === 'stopped' || lap.points[i + 1].timestampMs - p.timestampMs > 1000) break;
         ctx.fillStyle = `rgba(233, 69, 96, ${(31 + i - pointIndex) / 60})`;
         ctx.beginPath();
-        ctx.arc(center + a.lateral * scale, center - a.longitudinal * scale, 2, 0, Math.PI * 2);
+        ctx.arc(a.lateral * scale, -a.longitudinal * scale, 2, 0, Math.PI * 2);
         ctx.fill();
       }
     }
     ctx.beginPath();
-    ctx.arc(center + acceleration.lateral * scale, center - acceleration.longitudinal * scale, 5, 0, Math.PI * 2);
+    ctx.arc(acceleration.lateral * scale, -acceleration.longitudinal * scale, 5, 0, Math.PI * 2);
     ctx.fillStyle = '#e94560';
     ctx.fill();
     ctx.strokeStyle = '#fff';
     ctx.stroke();
-  }, [lap, pointIndex, acceleration]);
+  }, [lap, pointIndex, acceleration, scale, size]);
 
   return (
-    <div className={styles.container}>
-      {acceleration ? (
+    <div ref={container} className={styles.container}>
+      {envelope ? (
         <>
-          <span className={styles.source}>{sources[acceleration.source]}</span>
-          <canvas ref={canvasRef} width={CANVAS_SIZE} height={CANVAS_SIZE} role="img"
-            aria-label={`Lateral ${(acceleration.lateral / G).toFixed(2)} g, longitudinal ${(acceleration.longitudinal / G).toFixed(2)} g`} />
+          <canvas ref={background} aria-hidden="true" />
+          <canvas ref={foreground} role="img" aria-label={acceleration
+            ? `Lateral ${(acceleration.lateral / G).toFixed(2)} g, longitudinal ${(acceleration.longitudinal / G).toFixed(2)} g`
+            : 'Full log G-force envelope'} />
+          {lap && <span className={styles.source}>{acceleration ? sources[acceleration.source] : 'No GPS'}</span>}
+          <span className={styles.peak} title="Peak combined acceleration across the entire log">Peak {(envelope.peak / G).toFixed(2)} g</span>
         </>
-      ) : <span className={styles.noData}>{lap ? 'Insufficient GPS data' : 'No data'}</span>}
+      ) : <span className={styles.noData}>{track ? 'Insufficient GPS data' : 'No data'}</span>}
     </div>
   );
 }
