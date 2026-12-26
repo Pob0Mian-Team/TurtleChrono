@@ -14,7 +14,6 @@ interface PlaybackState {
 interface SessionStore {
   track: GPSPoint[] | null;
   logHeader: LogHeader | null;
-  hasIMU: boolean;
   session: ProcessedSession | null;
   currentLapIndex: number;
   referenceLapIndex: number | null;
@@ -50,7 +49,6 @@ export const useSessionStore = create<SessionStore>((set, get) => {
   return {
     track: null,
     logHeader: null,
-    hasIMU: false,
     session: null,
     currentLapIndex: 0,
     referenceLapIndex: null,
@@ -76,7 +74,7 @@ export const useSessionStore = create<SessionStore>((set, get) => {
         }
         // Commit only a usable recording. A failed replacement keeps the current lap and POV.
         set({
-          track, logHeader: raw.header, hasIMU: raw.imu.length > 0,
+          track, logHeader: raw.header,
           session: null, startFinishGate: null, gateMode: false, error: null,
           currentLapIndex: 0, referenceLapIndex: null, lapDelta: null,
           playback: start, pointIndex: 0,

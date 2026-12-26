@@ -11,6 +11,7 @@ import type {
   ProcessedSession,
 } from './types';
 import { relativeTimeMs } from './time-utils';
+import { assignVehicleAcceleration } from './vehicle-acceleration';
 
 type Timed = { timestampMs: number };
 
@@ -105,13 +106,12 @@ export function interpolateIMU(
   const result = points.map<GPSPoint>((point) => ({
     ...point, accel: [0, 0, 0], gyro: [0, 0, 0],
   }));
-  assignIMU(result, imuRecords);
+  assignIMU(result, inTimeOrder(imuRecords));
   return result;
 }
 
-function assignIMU(points: GPSPoint[], imuRecords: IMURecord[], tickOrigin?: number): void {
-  if (points.length === 0 || imuRecords.length === 0) return;
-  const sorted = inTimeOrder(imuRecords, tickOrigin);
+function assignIMU(points: GPSPoint[], sorted: IMURecord[]): void {
+  if (points.length === 0 || sorted.length === 0) return;
   for (const point of points) {
     const index = firstAtOrAfter(sorted, point.timestampMs);
     const b = sorted[Math.min(index, sorted.length - 1)];
@@ -308,7 +308,10 @@ export function prepareTrack(rawLog: RawLog): GPSPoint[] {
     inTimeOrder(rawLog.gpsQuality, origin),
   );
   // The new points own their vectors, so enrich them without copying the track.
-  assignIMU(points, rawLog.imu, origin);
+  if (points.length === 0) return points;
+  const imu = inTimeOrder(rawLog.imu, origin);
+  assignIMU(points, imu);
+  assignVehicleAcceleration(points, imu);
   assignCumulativeDistance(points);
   return points;
 }

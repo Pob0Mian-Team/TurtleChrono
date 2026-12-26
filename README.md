@@ -32,6 +32,16 @@ Open `http://localhost:5173` in your browser. Load a `.bin` log and choose **Set
 
 Choose a lap to play it and **Ref** on a different lap to compare speeds and elapsed times at the same distance. The finish delta is the difference between the two lap times. Pressing play at the end restarts the lap. If a replacement log is unreadable or has too few valid GPS samples, the current analysis stays open.
 
+### Steering-wheel IMU
+
+Strap the logger firmly to the wheel, as close to the steering axis as possible. No fixed mounting angle, straight-wheel start or stationary calibration is required. The G-force ball shows **vehicle acceleration**, not the direction the driver is pushed: right turns move right, acceleration moves up and braking moves down.
+
+- **IMU + GPS** — the gyro tracks sensor rotation. Changes in GPS velocity provide a horizontal reference and correct drift. The reading combines sustained GPS acceleration with short-term, gravity-compensated IMU changes.
+- **GPS only** — the IMU is absent, interrupted or the motion does not provide enough information to resolve orientation. The reading uses changes in GPS velocity alone.
+- **Stopped** — below 0.5 m/s the ball is held at the center because GPS heading is unreliable.
+
+Forward follows the GPS direction of travel. Sideslip, reverse driving and motion of a sensor far from the steering axis can affect the estimate. Raw accelerometer and gyro samples remain in sensor coordinates.
+
 ### POV playback
 
 After selecting a gate or **Treat as Single Lap**, choose **Load POV video** (MP4/MOV/M4V). Playback follows the selected lap, scrubber and speed. For HEVC use a browser with HEVC support, such as Safari.
@@ -106,7 +116,7 @@ Apply for a browser JS API key at [lbs.amap.com](https://lbs.amap.com). Without 
 
 1. **Parse** — binary `.bin` file into typed record arrays via `DataView`
 2. **Filter** — remove GPS samples with poor fix quality (fixType < 3, HDOP > 5.0)
-3. **Interpolate** — IMU data interpolated to GPS timestamps for synchronized visualization
+3. **Align** — retain interpolated sensor readings and estimate vehicle acceleration from full-rate IMU and GPS before splitting laps
 4. **Split** — user-defined start/finish gate on map; gate crossings detected via segment intersection
 5. **Compare** — delta computed by mapping cumulative distance between current and reference laps
 

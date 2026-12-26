@@ -51,8 +51,13 @@ export interface GPSPoint {
   longitude: number;
   speedKmh: number;
   courseDeg: number;
-  accel: [number, number, number]; // interpolated from IMU
-  gyro: [number, number, number]; // interpolated from IMU
+  accel: [number, number, number]; // interpolated sensor frame, including gravity
+  gyro: [number, number, number]; // interpolated sensor frame, rad/s
+  vehicleAccel?: {
+    lateral: number; // m/s², positive right
+    longitudinal: number; // m/s², positive forward
+    source: 'fused' | 'gps' | 'stopped';
+  };
   hdop: number;
   fixType: number;
   satellites: number;
