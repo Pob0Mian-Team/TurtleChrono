@@ -5,10 +5,4 @@
   min-height: 0;
   flex: 1;
   overflow: hidden;
-  height: 100%;
-}
-
-.chartSlot {
-  flex: 1;
-  min-height: 0;
 }

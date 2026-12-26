@@ -1,6 +1,6 @@
 .container {
-  width: 100%;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: #16213e;
@@ -9,32 +9,24 @@
 }
 
 .header {
-  padding: 4px 10px;
+  padding: 4px 12px;
   font-size: 11px;
+  line-height: 16px;
   color: #4ecca3;
   background: #1a2a4a;
   border-bottom: 1px solid #1a3a6a;
   letter-spacing: 0.5px;
-  flex-shrink: 0;
-}
-
-.chartWrap {
-  flex: 1;
-  min-height: 0;
-  position: relative;
 }
 
 .chart {
-  width: 100%;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
+  touch-action: none;
 }
 
 .noData {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  color: #666;
+  margin: auto;
+  color: #afc4de;
   font-size: 12px;
 }
 
@@ -43,21 +35,22 @@
   top: 0;
   bottom: 0;
   width: 1px;
-  background: #758696;
+  background: #afc4de;
   pointer-events: none;
-  z-index: 5;
 }
 
 .tooltip {
   position: absolute;
-  background: rgba(22, 33, 62, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  top: 8px;
+  color: #4ecca3;
+  background: rgba(22, 33, 62, 0.95);
+  border: 1px solid #315883;
   border-radius: 4px;
   padding: 4px 8px;
-  font-family: monospace;
-  font-size: 11px;
-  pointer-events: none;
-  z-index: 10;
+  font: 12px/16px 'SF Mono', 'Fira Code', monospace;
   white-space: nowrap;
-  top: 8px;
+}
+
+.reference {
+  color: #ff8899;
 }

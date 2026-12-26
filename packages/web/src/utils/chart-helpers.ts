@@ -1,72 +1,39 @@
-export function buildSpeedData(
-  points: { distanceFromStart: number; speedKmh: number }[],
-): { distances: number[]; speeds: number[] } {
-  if (points.length === 0) return { distances: [], speeds: [] };
+import type { GPSPoint, LapDelta } from '@turtlechrono/core';
+import type uPlot from 'uplot';
 
+type Series = { type: 'speed'; reference?: GPSPoint[] } | { type: 'delta'; delta: LapDelta | null };
+
+// uPlot requires strictly increasing X. Preserve sub-metre samples and use the
+// last observation at each stationary position, including the finish line.
+export function chartData(points: GPSPoint[], series: Series): uPlot.AlignedData {
   const distances: number[] = [];
-  const speeds: number[] = [];
-  let lastDist = -1;
-  for (const p of points) {
-    const d = Math.round(p.distanceFromStart - points[0].distanceFromStart);
-    if (d <= lastDist) continue;
-    lastDist = d;
-    distances.push(d);
-    speeds.push(p.speedKmh);
+  const values: (number | null)[] = [];
+  const origin = points[0].distanceFromStart;
+  for (let i = 0; i < points.length; i++) {
+    const point = points[i];
+    if (point.distanceFromStart === points[i + 1]?.distanceFromStart) continue;
+    distances.push(point.distanceFromStart - origin);
+    values.push(series.type === 'speed' ? point.speedKmh : series.delta?.points[i].deltaMs ?? null);
   }
-  return { distances, speeds };
-}
+  if (series.type === 'delta' || !series.reference) return [distances, values];
+  const { reference } = series;
 
-export function buildDeltaData(
-  distances: number[],
-  deltaPoints: { distance: number; deltaMs: number }[] | null | undefined,
-): (number | null)[] {
-  const deltas: (number | null)[] = new Array(distances.length).fill(null);
-  if (!deltaPoints || deltaPoints.length === 0) return deltas;
-
-  let deltaIdx = 0;
-  let deltaLastDist = -1;
-  const filtered: { d: number; v: number }[] = [];
-  for (const dp of deltaPoints) {
-    const d = Math.round(dp.distance);
-    if (d <= deltaLastDist) continue;
-    deltaLastDist = d;
-    filtered.push({ d, v: dp.deltaMs });
-  }
-
-  for (let i = 0; i < distances.length; i++) {
-    while (
-      deltaIdx < filtered.length - 1 &&
-      Math.abs(filtered[deltaIdx + 1].d - distances[i]) <=
-        Math.abs(filtered[deltaIdx].d - distances[i])
-    ) {
-      deltaIdx++;
-    }
-    if (deltaIdx < filtered.length) {
-      const diff = Math.abs(filtered[deltaIdx].d - distances[i]);
-      if (diff <= 5) {
-        deltas[i] = filtered[deltaIdx].v;
-      }
-    }
-  }
-  return deltas;
-}
-
-export function buildRefSpeedData(
-  distances: number[],
-  refPoints: { distanceFromStart: number; speedKmh: number }[],
-): (number | null)[] {
-  const refBase = refPoints[0].distanceFromStart;
-  const refMap = new Map<number, number>();
-  let refLastDist = -1;
-  for (const p of refPoints) {
-    const d = Math.round(p.distanceFromStart - refBase);
-    if (d <= refLastDist) continue;
-    refLastDist = d;
-    refMap.set(d, p.speedKmh);
-  }
-  return distances.map((d) => refMap.get(d) ?? null);
+  // Sample the reference at the current lap's distances, never extrapolating
+  // beyond its finish. Exact metre matches are rare at different speeds.
+  const base = reference[0].distanceFromStart;
+  let index = 0;
+  const speeds = distances.map(distance => {
+    while (index + 1 < reference.length && reference[index + 1].distanceFromStart - base <= distance) index++;
+    const a = reference[index];
+    const offset = distance - (a.distanceFromStart - base);
+    if (offset === 0) return a.speedKmh;
+    const b = reference[index + 1];
+    if (!b) return null;
+    return a.speedKmh + (b.speedKmh - a.speedKmh) * offset / (b.distanceFromStart - a.distanceFromStart);
+  });
+  return [distances, values, speeds];
 }
 
 export function formatDistance(d: number): string {
-  return d >= 1000 ? `${(d / 1000).toFixed(1)}km` : `${d.toFixed(0)}m`;
+  return d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${d.toFixed(0)} m`;
 }
