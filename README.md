@@ -2,8 +2,6 @@
 
 Karting telemetry log viewer for the [TurtleChrono](https://github.com/nicholasgasior/turtlechrono) wearable GPS/IMU device. Web-first single-page dashboard built with React, TypeScript, and Vite.
 
-![Dark theme dashboard](docs/superpowers/specs/2026-04-21-turtlechrono-web-app-design.md)
-
 Before changing the dashboard, follow the [UI design language](docs/design-language.md) for layout, spacing, colors, typography, controls, and visual acceptance criteria.
 
 ## Features
@@ -13,7 +11,7 @@ Before changing the dashboard, follow the [UI design language](docs/design-langu
 - **Start/finish gate editor** — click two points on the map to define the gate; laps are auto-detected from gate crossings
 - **Lap comparison** — select a reference lap to see time delta at every point on track
 - **G-force ball** — real-time lateral and longitudinal G visualization with fading trail
-- **Speed and delta charts** — TradingView Lightweight Charts with crosshair synced to playback
+- **Speed and delta charts** — uPlot charts with synchronized playback cursors; drag either chart to seek
 - **Animated playback** — play/pause, scrub, and speed control (1x / 2x / 4x)
 
 ## Quick Start
@@ -30,7 +28,9 @@ cp packages/web/.env.example packages/web/.env
 npm run dev
 ```
 
-Open `http://localhost:5173` in your browser. Load a `.bin` log file, set a start/finish gate on the map, and explore your laps.
+Open `http://localhost:5173` in your browser. Load a `.bin` log and choose **Set S/F Gate**, then click two points on opposite sides of the track. Each pair of consecutive crossings defines a lap. Choose **Redraw S/F Gate** to try another line. Cancelling or missing the track keeps the previous split. Without a map key, choose **Treat as Single Lap** instead.
+
+Choose a lap to play it and **Ref** on a different lap to compare speeds and elapsed times at the same distance. The finish delta is the difference between the two lap times. Pressing play at the end restarts the lap. If a replacement log is unreadable or has too few valid GPS samples, the current analysis stays open.
 
 ### POV playback
 
@@ -47,6 +47,7 @@ Choose **Lock alignment** to hide the alignment controls without interrupting pl
 | `npm run dev` | Start Vite dev server |
 | `npm run build` | Build core library and web app for production |
 | `npm test` | Run core library tests (Vitest) |
+| `npm run test:web` | Run web tests (Vitest) |
 
 ## Project Structure
 
@@ -69,8 +70,8 @@ TurtleChrono/
 │   └── web/                    # @turtlechrono/web — React SPA
 │       └── src/
 │           ├── store/          # Zustand session store
-│           ├── hooks/          # useLogLoader, usePlayback
-│           └── components/     # MapPanel, ChartPanel, GForcePanel, etc.
+│           ├── hooks/          # Playback clock
+│           └── components/     # MapPanel, TelemetryChart, GForcePanel, etc.
 ├── docs/
 │   └── log_format.md           # Binary log format reference
 └── packages/web/.env.example   # Vite env template (copy to .env)
@@ -99,7 +100,7 @@ VITE_AMAP_KEY=your_amap_key_here
 VITE_AMAP_SECRET=your_amap_secret_here
 ```
 
-Apply for a key at [lbs.amap.com](https://lbs.amap.com). The app works without a key — only the map panel won't render satellite tiles.
+Apply for a browser JS API key at [lbs.amap.com](https://lbs.amap.com). Without a key, satellite imagery and gate selection are unavailable. Vite embeds `VITE_` values in the client bundle. Use domain restrictions and do not put server credentials here.
 
 ## Data Pipeline
 
